@@ -453,10 +453,42 @@
     flowTimer = setInterval(refreshFlow, 2000);
   }
 
+  async function loadCapacitySettings() {
+    const root = (window.HADomotics && window.HADomotics.panelRoot) ? window.HADomotics.panelRoot() : "";
+    const cap = $("battCap");
+    const hint = $("battCapHint");
+    if (!cap) return;
+    try {
+      const r = await fetch(root + "/api/energy/options", { cache: "no-store" });
+      if (!r.ok) return;
+      const o = await r.json();
+      const shown = o.ui_battery_capacity_wh != null ? o.ui_battery_capacity_wh : (
+        o.addon_battery_capacity_wh != null ? o.addon_battery_capacity_wh : o.battery_capacity_wh
+      );
+      cap.value = shown == null ? "" : String(shown);
+      const src = {
+        ui: "Valor guardado en estos ajustes.",
+        addon: "Valor de las opciones del add-on.",
+        sensor: "Tomado del sensor de Home Assistant.",
+        map: "Valor del mapa de Energía.",
+        default: "Valor por defecto (8200 Wh).",
+      }[o.battery_capacity_source] || "";
+      const sensor = o.sensor_battery_capacity_wh != null
+        ? (" Sensor actual: " + Math.round(o.sensor_battery_capacity_wh) + " Wh.")
+        : " No hay sensor de capacidad disponible.";
+      if (hint) {
+        hint.textContent = "En uso: " + Math.round(o.battery_capacity_wh) + " Wh. " + src
+          + sensor
+          + " 0 = automático. Lo guardado aquí tiene prioridad sobre la opción del add-on.";
+      }
+    } catch (err) { /* ignore */ }
+  }
+
   function openSettings() {
     $("dryRun").checked = dryRun;
     $("modeInfo").textContent = "Los controles se ejecutan como tu usuario de Home Assistant y se envían de verdad (modo real, por defecto). Marca «Modo prueba» y pulsa Guardar para no enviar servicios. Se recuerda en este navegador (hadomotics.energy.testmode = 1).";
     $("settings").classList.remove("hidden");
+    loadCapacitySettings();
   }
 
   function applyDry() {
@@ -481,11 +513,31 @@
     }
     $("btnSettings").onclick = openSettings;
     $("btnClose").onclick = () => $("settings").classList.add("hidden");
-    $("btnSave").onclick = () => {
+    $("btnSave").onclick = async () => {
       dryRun = $("dryRun").checked;
       localStorage.setItem(LS.dry, dryRun ? "1" : "0");
       applyDry();
-      toast(dryRun ? "Modo prueba activado: los controles no se enviarán" : "Modo real: los controles se enviarán a Home Assistant");
+      const cap = $("battCap");
+      if (cap && cap.value !== "") {
+        const root = (window.HADomotics && window.HADomotics.panelRoot) ? window.HADomotics.panelRoot() : "";
+        try {
+          const r = await fetch(root + "/api/energy/options", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ battery_capacity_wh: Number(cap.value) }),
+          });
+          const body = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            toast(body.error || "No se pudo guardar la capacidad (hace falta ser administrador)");
+            return;
+          }
+          if (window.FlowView) refreshFlow();
+        } catch (err) {
+          toast("No se pudo guardar la capacidad de la batería");
+          return;
+        }
+      }
+      toast(dryRun ? "Modo prueba activado: los controles no se enviarán" : "Ajustes guardados");
       $("settings").classList.add("hidden");
     };
     started = true;

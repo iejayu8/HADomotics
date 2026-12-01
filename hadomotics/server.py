@@ -1294,6 +1294,7 @@ app.register_blueprint(_energy_blueprint(
     get_all_states=_energy_all_states,
     is_ws_connected=lambda: _ha_ws_connected,
     invoke_service=_energy_invoke,
+    is_admin=lambda: _request_is_admin(),
 ))
 
 

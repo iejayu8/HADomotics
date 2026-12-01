@@ -286,6 +286,9 @@
         <h2>Ajustes</h2>
         <p class="muted" id="modeInfo"></p>
         <label class="row"><input id="dryRun" type="checkbox"> Modo prueba (dry-run): no enviar servicios. Desactivado por defecto; se recuerda en este navegador.</label>
+        <label for="battCap">Capacidad de la batería (Wh)</label>
+        <div class="numctl"><input id="battCap" type="number" min="0" max="200000" step="100"></div>
+        <p class="muted" id="battCapHint">Por defecto 8200 Wh (8,2 kWh). 0 = usar el sensor de Home Assistant si existe. También se puede fijar en las opciones del add-on; lo guardado aquí tiene prioridad.</p>
         <div class="actions">
           <button id="btnSave" class="primary" type="button">Guardar</button>
           <button id="btnClose" type="button">Cerrar</button>

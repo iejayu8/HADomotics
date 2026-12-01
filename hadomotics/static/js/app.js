@@ -737,6 +737,29 @@ function renderDrawingOutline(crop) {
   cc.appendChild(o);
 }
 
+/** Franja bajo el dibujo (jardín) donde se colocan elementos fuera del plano.
+ *  No modifica las coordenadas guardadas de los elementos existentes. */
+function renderGardenZone(garden) {
+  const cc = $("canvasContainer");
+  if (!cc) return;
+  cc.querySelectorAll(":scope > .plan-garden-zone").forEach((e) => e.remove());
+  if (!garden || !(garden.h > 0) || !(garden.w > 0)) return;
+  const z = document.createElement("div");
+  z.className = "plan-garden-zone" + (viewMode ? " is-view" : " is-edit");
+  z.style.left = `${garden.x}px`;
+  z.style.top = `${garden.y}px`;
+  z.style.width = `${garden.w}px`;
+  z.style.height = `${garden.h}px`;
+  z.title = "Jardín: zona fuera del plano de la casa";
+  if (!viewMode) {
+    const lab = document.createElement("span");
+    lab.className = "plan-garden-label";
+    lab.textContent = "Jardín";
+    z.appendChild(lab);
+  }
+  cc.insertBefore(z, cc.firstChild);
+}
+
 /** Recorte de bordes blancos del plano actual (vista y edición: en edición
  *  se ve lo mismo que en vista, y alrededor queda fondo libre). */
 const CROP_LABEL_MARGIN = 18;
@@ -1202,9 +1225,15 @@ async function placeElementAt(x, y) {
   $("canvasContainer").style.cursor = "default";
 
   try {
+    const body = { x, y, type: "button", label: "New Element" };
+    const HP = window.HADomoticsPlan;
+    if (HP && HP.isOutside && floorDrawingRect) {
+      const box = HP.visualBox ? HP.visualBox({ width: 60, height: 30 }, x, y) : { x, y, w: 60, h: 30 };
+      body.outside = HP.isOutside(box, floorDrawingRect);
+    }
     const el = await apiFetch(`/api/floors/${currentFloor.id}/elements`, {
       method: "POST",
-      body: JSON.stringify({ x, y, type: "button", label: "New Element" }),
+      body: JSON.stringify(body),
     });
     currentFloor.elements = currentFloor.elements || [];
     currentFloor.elements.push(el);
@@ -1684,8 +1713,8 @@ function fitFloorPlan() {
 
   if (!wrapper || !container || !img || !img.naturalWidth) return;
 
-  // Área útil real del contenedor (sin su padding; en modo vista el padding
-  // inferior deja sitio al dock flotante de plantas).
+  // Área útil real del contenedor (sin su padding). El dock de plantas y
+  // editar flota por encima; la franja inferior es el jardín, no un margen vacío.
   const cs = window.getComputedStyle(wrapper);
   const padL = parseFloat(cs.paddingLeft) || 0;
   const padR = parseFloat(cs.paddingRight) || 0;
@@ -1694,8 +1723,10 @@ function fitFloorPlan() {
   // Con el plano recortado al dibujo, un margen lateral deja ver las
   // etiquetas de los elementos pegados a las paredes exteriores.
   const cropMargin = currentPlanCrop() ? CROP_LABEL_MARGIN : 0;
-  const availableWidth = wrapper.clientWidth - padL - padR - 2 * cropMargin;
-  const availableHeight = wrapper.clientHeight - padT - padB;
+  const contentW = wrapper.clientWidth - padL - padR;
+  const contentH = wrapper.clientHeight - padT - padB;
+  const availableWidth = contentW - 2 * cropMargin;
+  const availableHeight = contentH;
 
   if (availableWidth <= 0 || availableHeight <= 0) return;
 
@@ -1717,6 +1748,9 @@ function fitFloorPlan() {
   // deja además un margen alrededor para poder soltar elementos en el fondo.
   const HP = window.HADomoticsPlan;
   const extras = outsideElementBoxes();
+  const reserve = HP && HP.gardenReservePx ? HP.gardenReservePx(contentH) : 0;
+  const gardenForFit = HP && HP.gardenExtra ? HP.gardenExtra(drawing, contentW, contentH, reserve) : null;
+  if (gardenForFit) extras.push(gardenForFit);
   if (!viewMode) {
     const m = EDIT_OUTSIDE_MARGIN;
     extras.push({ x: drawing.x - drawing.w * m, y: drawing.y - drawing.h * m, w: drawing.w * (1 + 2 * m), h: drawing.h * (1 + 2 * m) });
@@ -1748,6 +1782,10 @@ function fitFloorPlan() {
   };
   floorDrawingRect = drawing;
   if (viewMode) keepOutsideElementsVisible();
+  const garden = HP && HP.gardenBoxFromFit
+    ? HP.gardenBoxFromFit(drawing, scale, offsetX, contentW, reserve)
+    : gardenForFit;
+  renderGardenZone(garden);
 }
 
 /** Cajas de los elementos colocados fuera del dibujo (en px de la imagen). */

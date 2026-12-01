@@ -745,7 +745,9 @@ body.view-mode-active .editor-area {
 }
 
 body.view-mode-active .canvas-wrapper {
-  padding: 8px 8px 88px;
+  /* Sin padding inferior exclusivo: esa franja es el jardín, usable.
+     El dock de plantas / editar flota por encima (position: fixed). */
+  padding: 8px;
   background: var(--kiosk-bg);
   justify-content: flex-start;
   align-items: flex-start;
@@ -963,6 +965,30 @@ body.view-mode-active .image-placeholder {
   border-radius: 2px;
   pointer-events: none;
   z-index: 1;
+}
+
+/* Franja-jardín bajo el dibujo: de lado a lado, usable en vista y edición. */
+.plan-garden-zone {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  z-index: 0;
+  background: linear-gradient(180deg, rgba(34, 80, 48, 0.06), rgba(34, 80, 48, 0.18));
+  border-top: calc(1.5px * var(--fp-inv, 1)) dashed rgba(148, 163, 184, 0.45);
+}
+.plan-garden-zone.is-view {
+  pointer-events: none;
+}
+.plan-garden-label {
+  position: absolute;
+  top: calc(6px * var(--fp-inv, 1));
+  left: calc(10px * var(--fp-inv, 1));
+  font-size: calc(11px * var(--fp-inv, 1));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(148, 163, 184, 0.9);
+  pointer-events: none;
+  user-select: none;
 }
 
 /* =========================================================

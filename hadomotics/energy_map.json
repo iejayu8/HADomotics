@@ -464,7 +464,7 @@
     }
   ],
   "flow": {
-    "battery_capacity_wh": 7600,
+    "battery_capacity_wh": 8200,
     "colours": {
       "solar": "#e0af29",
       "battery_charge": "#2d8721",
@@ -515,7 +515,9 @@
       "load_daily": "sensor.inverter_today_load_consumption",
       "aux_max_power": "number.evse_charging_power_limit",
       "battery_soc_min": "number.inverter_battery_low_soc",
-      "aux_status": "sensor.evse_charging_operational_state"
+      "aux_status": "sensor.evse_charging_operational_state",
+      "battery_capacity_sensor_wh": "sensor.battery_capacity_wh",
+      "battery_capacity_sensor_kwh": "sensor.inverter_battery_capacity"
     }
   }
 }

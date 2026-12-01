@@ -237,7 +237,7 @@ window.FlowView = (function () {
 
     // Production block: one group, three panels
     const prod = el("g", { id: "node-solar-block" });
-    prod.appendChild(el("rect", { x: 40, y: 16, width: 920, height: 214, rx: 18, class: "node-plate" }));
+    prod.appendChild(el("rect", { x: 40, y: 16, width: 920, height: 214, rx: 18, class: "node-plate", id: "plate-solar" }));
     text(prod, 200, 42, "node-title", null, "Producción", "start");
     text(prod, 500, 42, "node-val", "flow-solar-w", "…");
     text(prod, 920, 42, "node-sub", "flow-solar-daily", "", "end");
@@ -245,8 +245,8 @@ window.FlowView = (function () {
     const starts = [90, 400, 710];
     starts.forEach((sx, i) => {
       const pg = el("g", { id: "node-pv" + (i + 1) });
-      solarPanel(pg, sx, 56, panelW, panelH, false);
-      text(pg, sx + panelW / 2, 176, "node-val", "flow-pv" + (i + 1), "…");
+      solarPanel(pg, sx, 80, panelW, panelH, false);
+      text(pg, sx + panelW / 2, 200, "node-val", "flow-pv" + (i + 1), "…");
       prod.appendChild(pg);
     });
     svg.appendChild(prod);
@@ -263,17 +263,18 @@ window.FlowView = (function () {
     const low = el("g", { id: "node-low" });
     const houseWrap = el("g", { id: "node-house" });
     houseWrap.appendChild(el("rect", { x: 160, y: 490, width: 280, height: 190, rx: 18, class: "node-plate", id: "plate-house" }));
-    drawHouse(houseWrap, 200, 498);
+    drawHouse(houseWrap, 0, 0);
     low.appendChild(houseWrap);
     const auxWrap = el("g", { id: "node-aux" });
     auxWrap.appendChild(el("rect", { x: 560, y: 490, width: 320, height: 190, rx: 18, class: "node-plate", id: "plate-aux" }));
-    drawCar(auxWrap, 610, 498);
+    drawCar(auxWrap, 0, 0);
     low.appendChild(auxWrap);
     svg.appendChild(low);
 
     wrap.appendChild(svg);
     container.appendChild(wrap);
     root = wrap;
+    layout(false);
     if (typeof ResizeObserver !== "undefined") {
       const ro = new ResizeObserver(function () {
         layout(root && root.classList.contains("car-visible"));
@@ -321,6 +322,17 @@ window.FlowView = (function () {
     }
   }
 
+  /* Local bounding box of each glyph (art + labels). Used to centre the
+   * drawing in its plate. The battery arrow sits beside the cell and is
+   * not part of the box, so the pile itself stays in the middle. */
+  const GLYPH_BOUNDS = {
+    "glyph-inv": { x: 8, y: 8, w: 184, h: 140 },
+    "glyph-bat": { x: 60, y: 10, w: 100, h: 176 },
+    "glyph-grid": { x: 4, y: 18, w: 192, h: 182 },
+    "glyph-house": { x: 24, y: 12, w: 152, h: 188 },
+    "glyph-car": { x: 8, y: 40, w: 202, h: 160 },
+  };
+
   function isPortrait() {
     if (!root) return false;
     const w = root.clientWidth || 0;
@@ -334,57 +346,127 @@ window.FlowView = (function () {
     if (n && d) n.setAttribute("d", d);
   }
 
-  function layout(carVisible) {
+  function placePlate(id, box) {
+    const n = document.getElementById(id);
+    if (!n || !box) return;
+    n.setAttribute("x", String(box.x));
+    n.setAttribute("y", String(box.y));
+    n.setAttribute("width", String(box.w));
+    n.setAttribute("height", String(box.h));
+    n.setAttribute("transform", "");
+  }
+
+  function centerGlyph(id, plate) {
+    const g = document.getElementById(id);
+    const b = GLYPH_BOUNDS[id];
+    if (!g || !b || !plate) return;
+    const tx = plate.x + (plate.w - b.w) / 2 - b.x;
+    const ty = plate.y + (plate.h - b.h) / 2 - b.y;
+    g.setAttribute("transform", "translate(" + tx + "," + ty + ")");
+  }
+
+  function edge(box, side) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    if (side === "top") return [cx, box.y];
+    if (side === "bottom") return [cx, box.y + box.h];
+    if (side === "left") return [box.x, cy];
+    return [box.x + box.w, cy];
+  }
+
+  function fmtNum(n) {
+    const v = Math.round(Number(n) * 10) / 10;
+    return Number.isInteger(v) ? String(v) : v.toFixed(1);
+  }
+
+  /** Straight or elbow path from one plate edge to another, always joining the boxes. */
+  function pathBetween(a, aSide, b, bSide) {
+    const [x1, y1] = edge(a, aSide);
+    const [x2, y2] = edge(b, bSide);
+    if ((aSide === "bottom" && bSide === "top") || (aSide === "top" && bSide === "bottom")) {
+      if (Math.abs(x1 - x2) < 1) return "M" + fmtNum(x1) + " " + fmtNum(y1) + " V" + fmtNum(y2);
+      const mid = (y1 + y2) / 2;
+      return "M" + fmtNum(x1) + " " + fmtNum(y1) + " V" + fmtNum(mid) + " H" + fmtNum(x2) + " V" + fmtNum(y2);
+    }
+    if ((aSide === "right" && bSide === "left") || (aSide === "left" && bSide === "right")) {
+      if (Math.abs(y1 - y2) < 1) return "M" + fmtNum(x1) + " " + fmtNum(y1) + " H" + fmtNum(x2);
+      const mid = (x1 + x2) / 2;
+      return "M" + fmtNum(x1) + " " + fmtNum(y1) + " H" + fmtNum(mid) + " V" + fmtNum(y2) + " H" + fmtNum(x2);
+    }
+    const mid = (y1 + y2) / 2;
+    return "M" + fmtNum(x1) + " " + fmtNum(y1) + " V" + fmtNum(mid) + " H" + fmtNum(x2) + " V" + fmtNum(y2);
+  }
+
+  function wideBoxes(carVisible) {
+    const solar = { x: 40, y: 16, w: 920, h: 214 };
+    const bat = { x: 40, y: 250, w: 280, h: 210 };
+    const inv = { x: 360, y: 250, w: 280, h: 210 };
+    const grid = { x: 680, y: 250, w: 280, h: 210 };
+    const house = carVisible
+      ? { x: 160, y: 490, w: 280, h: 190 }
+      : { x: 360, y: 490, w: 280, h: 190 };
+    const car = { x: 560, y: 490, w: 320, h: 190 };
+    return { viewBox: "0 0 1000 700", solar, bat, inv, grid, house, car };
+  }
+
+  function portraitBoxes(carVisible) {
+    const solar = { x: 40, y: 36, w: 920, h: 220 };
+    const bat = { x: 40, y: 296, w: 440, h: 280 };
+    const inv = { x: 520, y: 296, w: 440, h: 280 };
+    const grid = { x: 40, y: 616, w: 440, h: 280 };
+    const house = { x: 520, y: 616, w: 440, h: 280 };
+    const car = { x: 280, y: 936, w: 440, h: 250 };
+    return { viewBox: carVisible ? "0 0 1000 1226" : "0 0 1000 936", solar, bat, inv, grid, house, car };
+  }
+
+  function applyBoxes(boxes, carVisible) {
+    const svg = root && root.querySelector("svg");
+    if (svg && boxes.viewBox) svg.setAttribute("viewBox", boxes.viewBox);
+    ["node-solar-block", "node-mid", "node-low", "node-house", "node-aux"].forEach((id) => {
+      const n = document.getElementById(id);
+      if (n) n.setAttribute("transform", "");
+    });
+    const map = {
+      "plate-solar": boxes.solar,
+      "plate-bat": boxes.bat,
+      "plate-inv": boxes.inv,
+      "plate-grid": boxes.grid,
+      "plate-house": boxes.house,
+      "plate-aux": boxes.car,
+    };
+    Object.keys(map).forEach((id) => placePlate(id, map[id]));
+    centerGlyph("glyph-bat", boxes.bat);
+    centerGlyph("glyph-inv", boxes.inv);
+    centerGlyph("glyph-grid", boxes.grid);
+    centerGlyph("glyph-house", boxes.house);
+    centerGlyph("glyph-car", boxes.car);
+
+    setLine("line-solar", pathBetween(boxes.solar, "bottom", boxes.inv, "top"));
+    setLine("line-bat", pathBetween(boxes.bat, "right", boxes.inv, "left"));
+    setLine("line-house", pathBetween(boxes.inv, "bottom", boxes.house, "top"));
+    if (boxes.grid.y === boxes.inv.y) {
+      setLine("line-grid", pathBetween(boxes.inv, "right", boxes.grid, "left"));
+    } else {
+      setLine("line-grid", pathBetween(boxes.inv, "bottom", boxes.grid, "top"));
+    }
+    setLine("line-aux", pathBetween(boxes.inv, "bottom", boxes.car, "top"));
     const aux = document.getElementById("node-aux");
     const lineAux = document.getElementById("line-aux");
     if (aux) aux.setAttribute("visibility", carVisible ? "visible" : "hidden");
     if (lineAux) lineAux.setAttribute("visibility", carVisible ? "visible" : "hidden");
-    const svg = root && root.querySelector("svg");
-    const portrait = isPortrait();
-    if (root) root.classList.toggle("portrait", portrait);
-    if (!svg) return;
-    const house = document.getElementById("node-house");
-    const mid = document.getElementById("node-mid");
-    const low = document.getElementById("node-low");
-    const prod = document.getElementById("node-solar-block");
-    const grid = document.getElementById("glyph-grid");
-    const plateGrid = document.getElementById("plate-grid");
-    if (!portrait) {
-      svg.setAttribute("viewBox", "0 0 1000 700");
-      if (prod) prod.setAttribute("transform", "");
-      if (mid) mid.setAttribute("transform", "");
-      if (low) low.setAttribute("transform", "");
-      if (plateGrid) plateGrid.setAttribute("transform", "");
-      if (grid) grid.setAttribute("transform", "translate(680, 250)");
-      if (house) house.setAttribute("transform", carVisible ? "" : "translate(200,0)");
-      if (aux) aux.setAttribute("transform", "");
-      setLine("line-solar", "M500 230 V250");
-      setLine("line-bat", "M250 370 H390");
-      setLine("line-grid", "M610 370 H750");
-      setLine("line-house", carVisible ? "M460 430 C460 500 300 500 300 520" : "M500 430 V520");
-      setLine("line-aux", "M540 430 C540 500 700 500 700 520");
-      return;
-    }
-    // Portrait: tall viewBox so the stack fills a phone screen (no tiny letterboxed diagram).
-    svg.setAttribute("viewBox", "0 0 1000 1750");
-    if (prod) prod.setAttribute("transform", "translate(0, 40)");
-    if (mid) mid.setAttribute("transform", "translate(80, 80)");
-    // Grid under the battery, house under the inverter (2×2). The car, if any, on a third row.
-    if (plateGrid) plateGrid.setAttribute("transform", "translate(-640, 450)");
-    if (grid) grid.setAttribute("transform", "translate(40, 700)");
-    if (low) low.setAttribute("transform", "");
-    if (house) house.setAttribute("transform", "translate(200, 210)");
-    if (aux) aux.setAttribute("transform", "translate(-40, 620)");
-    setLine("line-solar", "M500 284 V330");
-    setLine("line-bat", "M330 450 H470");
-    setLine("line-grid", "M220 540 V700");
-    setLine("line-house", "M580 540 V700");
-    setLine("line-aux", "M580 910 C580 1020 700 1100 700 1160");
+    return boxes;
+  }
+
+  function layout(carVisible) {
+    if (!root) return null;
+    const boxes = isPortrait() ? portraitBoxes(!!carVisible) : wideBoxes(!!carVisible);
+    return applyBoxes(boxes, !!carVisible);
   }
 
   function layoutCar(visible) {
     layout(visible);
   }
+
 
   function render(flow) {
     if (!flow) return;
@@ -428,11 +510,12 @@ window.FlowView = (function () {
         const min = Number(flow.battery_soc_min).toFixed(0);
         eta = label === "0 min" ? ("en el mínimo (" + min + " %)") : (label + " hasta " + min + " %");
       }
-    } else if (dir.battery === "charge" && flow.battery_soc_max != null) {
+    } else if (dir.battery === "charge") {
       const label = fmtEta(flow.battery_eta_seconds);
       if (label) {
-        const max = Number(flow.battery_soc_max).toFixed(0);
-        eta = label === "0 min" ? ("en el máximo (" + max + " %)") : (label + " hasta " + max + " %");
+        const max = flow.battery_soc_max == null ? 100 : Number(flow.battery_soc_max);
+        const maxLabel = Number(max).toFixed(0);
+        eta = label === "0 min" ? ("en el máximo (" + maxLabel + " %)") : (label + " hasta " + maxLabel + " %");
       }
     }
     setText("flow-bat-eta", eta || "", false);
@@ -509,5 +592,5 @@ window.FlowView = (function () {
     }
   }
 
-  return { mount: mount, render: render, fmtW: fmtW, fmtKwh: fmtKwh, fmtEta: fmtEta };
+  return { mount: mount, render: render, layout: layout, isPortrait: isPortrait, wideBoxes: wideBoxes, portraitBoxes: portraitBoxes, glyphBounds: GLYPH_BOUNDS, pathBetween: pathBetween, edge: edge, fmtW: fmtW, fmtKwh: fmtKwh, fmtEta: fmtEta };
 })();

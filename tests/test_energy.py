@@ -222,7 +222,8 @@ def test_build_flow_night_snapshot():
     assert flow["directions"]["inverter_to_house"] is True
     assert flow["directions"]["inverter_to_aux"] is False
     assert flow["autarky_pct"] == pytest.approx((15.9 - 6.9) / 15.9 * 100.0)
-    assert flow["battery_remaining_wh"] == pytest.approx(0.76 * 7600)
+    assert flow["battery_remaining_wh"] == pytest.approx(0.76 * 8200)
+    assert flow["battery_capacity_wh"] == pytest.approx(8200)
     assert flow["colours"]["solar"] == "#e0af29"
     assert flow["colours"]["grid_export"] == "#11af0e"
     assert flow["colours"]["aux"] == "#00b54b"
@@ -274,13 +275,14 @@ def test_vehicle_connected_uses_charger_status():
     assert energy.vehicle_connected(None, 1800) is True
 
 
-def test_battery_eta_requires_real_limits_and_hides_charge_without_max():
+def test_battery_eta_uses_min_soc_and_defaults_charge_target_to_100():
     # 50 % de 8000 Wh, descarga a 1000 W hasta 25 % → 2000 Wh / 1000 W = 2 h
     assert energy.battery_eta_seconds(50, 1000, "discharge", 8000, 25, None) == pytest.approx(7200)
     assert energy.battery_eta_seconds(25, 1000, "discharge", 8000, 25, None) == pytest.approx(0)
-    # Sin SoC máximo no se inventa el 100 %
-    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, None) is None
+    # Sin entidad de SoC máximo, el objetivo de carga es 100 %
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, None) == pytest.approx(14400)
     assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, 100) == pytest.approx(14400)
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, 90) == pytest.approx(11520)
     assert energy.battery_eta_seconds(50, 0.5, "discharge", 8000, 25, None) is None
     assert energy.battery_eta_seconds(None, 1000, "discharge", 8000, 25, None) is None
 
@@ -304,8 +306,9 @@ def test_build_flow_eta_and_vehicle_from_mapped_entities():
     assert flow["battery_soc_min"] == pytest.approx(25)
     assert flow["battery_soc_max"] is None
     assert flow["directions"]["battery"] == "discharge"
-    # capacidad del mapa: 7600 Wh; 25 % de 7600 = 1900 Wh; 1900/1000*3600 = 6840 s
-    assert flow["battery_eta_seconds"] == pytest.approx(0.25 * 7600 / 1000 * 3600)
+    # capacidad del mapa: 8200 Wh; 25 % de 8200 = 2050 Wh; 2050/1000*3600 = 7380 s
+    assert flow["battery_eta_seconds"] == pytest.approx(0.25 * 8200 / 1000 * 3600)
+    assert flow["battery_capacity_wh"] == pytest.approx(8200)
     # evse_connection on + Available + 0 W → el coche no está conectado
     assert flow["aux_connected"] is True
     assert flow["aux_vehicle_connected"] is False
@@ -317,4 +320,59 @@ def test_build_flow_eta_and_vehicle_from_mapped_entities():
     flow = energy.build_flow(states, m)
     assert flow["aux_vehicle_connected"] is True
     assert flow["directions"]["battery"] == "charge"
-    assert flow["battery_eta_seconds"] is None  # no hay SoC máximo
+    # 50 % → 100 % de 8200 Wh a 800 W
+    assert flow["battery_eta_seconds"] == pytest.approx(0.5 * 8200 / 800 * 3600)
+
+
+
+def test_resolve_battery_capacity_priority_and_sensors():
+    states = {
+        "sensor.battery_capacity_wh": _state("sensor.battery_capacity_wh", "8200", "Wh"),
+        "sensor.inverter_battery_capacity": _state("sensor.inverter_battery_capacity", "8.2", "kWh"),
+    }
+    # Sin configuración: sensor (Wh) gana al mapa empaquetado.
+    cap, src = energy.resolve_battery_capacity(states, energy.load_map(), ui_options={}, addon_options={})
+    assert cap == pytest.approx(8200) and src == "sensor"
+    # Opción del add-on tiene prioridad sobre el sensor.
+    cap, src = energy.resolve_battery_capacity(states, energy.load_map(), ui_options={}, addon_options={"battery_capacity_wh": 7000})
+    assert cap == pytest.approx(7000) and src == "addon"
+    # Ajustes de Energía tienen prioridad sobre el add-on.
+    cap, src = energy.resolve_battery_capacity(
+        states, energy.load_map(),
+        ui_options={"battery_capacity_wh": 9000},
+        addon_options={"battery_capacity_wh": 7000},
+    )
+    assert cap == pytest.approx(9000) and src == "ui"
+    # 0 = automático → sensor
+    cap, src = energy.resolve_battery_capacity(
+        states, energy.load_map(),
+        ui_options={"battery_capacity_wh": 0},
+        addon_options={"battery_capacity_wh": 7000},
+    )
+    assert cap == pytest.approx(8200) and src == "sensor"
+    # Sin sensor ni config: valor del mapa (8200) o el default
+    cap, src = energy.resolve_battery_capacity({}, energy.load_map(), ui_options={}, addon_options={})
+    assert cap == pytest.approx(8200) and src in ("map", "default")
+    # sensor en kWh si no está el de Wh
+    cap, src = energy.resolve_battery_capacity(
+        {"sensor.inverter_battery_capacity": _state("sensor.inverter_battery_capacity", "8.2", "kWh")},
+        {"flow": {"entities": {"battery_capacity_sensor_kwh": "sensor.inverter_battery_capacity"}}},
+        ui_options={}, addon_options={},
+    )
+    assert cap == pytest.approx(8200) and src == "sensor"
+
+
+def test_energy_options_get_and_admin_put(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(energy, "UI_OPTIONS_FILE", tmp_path / "energy_options.json")
+    monkeypatch.setattr(energy, "ADDON_OPTIONS_FILE", tmp_path / "options.json")
+    r = client.get("/api/energy/options")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["battery_capacity_wh"] == pytest.approx(8200)
+    # El fixture no pasa is_admin (None) → PUT permitido en tests
+    r = client.put("/api/energy/options", json={"battery_capacity_wh": 9000})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["battery_capacity_wh"] == pytest.approx(9000)
+    assert r.get_json()["battery_capacity_source"] == "ui"
+    r = client.put("/api/energy/options", json={"battery_capacity_wh": -1})
+    assert r.status_code == 400

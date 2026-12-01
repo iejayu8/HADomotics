@@ -165,8 +165,8 @@ function sample(over = {}) {
     battery_soc: 59,
     battery_soc_min: 25,
     battery_soc_max: null,
-    battery_eta_seconds: 0.34 * 7600 / 812 * 3600,
-    battery_remaining_wh: 0.59 * 7600,
+    battery_eta_seconds: 0.34 * 8200 / 812 * 3600,
+    battery_remaining_wh: 0.59 * 8200,
     inverter_w: 1012,
     grid_w: 20,
     grid_connected: true,
@@ -234,24 +234,24 @@ test("flow has one production block, no V/A or inverter extras, battery fill and
   assert.equal(container.querySelector(".flow").classList.contains("car-visible"), false);
 });
 
-test("charge eta is hidden when there is no max SoC, shown when max exists", () => {
+test("charge eta is always shown, defaulting the target to 100 % when max SoC is missing", () => {
   const { FlowView, container, document } = loadFlow();
   FlowView.mount(container);
   FlowView.render(sample({
     battery_w: -800,
     battery_soc_max: null,
-    battery_eta_seconds: null,
-    directions: { solar_to_inverter: true, battery: "charge", grid: "idle", inverter_to_house: true, inverter_to_aux: false },
-  }));
-  assert.equal(document.getElementById("flow-bat-eta").textContent, "");
-  assert.ok(container.querySelector(".flow").classList.contains("bat-charge"));
-  FlowView.render(sample({
-    battery_w: -800,
-    battery_soc_max: 100,
     battery_eta_seconds: 3600,
     directions: { solar_to_inverter: true, battery: "charge", grid: "idle", inverter_to_house: true, inverter_to_aux: false },
   }));
   assert.match(document.getElementById("flow-bat-eta").textContent, /hasta 100 %/);
+  assert.ok(container.querySelector(".flow").classList.contains("bat-charge"));
+  FlowView.render(sample({
+    battery_w: -800,
+    battery_soc_max: 90,
+    battery_eta_seconds: 1800,
+    directions: { solar_to_inverter: true, battery: "charge", grid: "idle", inverter_to_house: true, inverter_to_aux: false },
+  }));
+  assert.match(document.getElementById("flow-bat-eta").textContent, /hasta 90 %/);
 });
 
 test("grid is crossed out when absent and the car appears only when the charger reports a vehicle", () => {
@@ -266,4 +266,136 @@ test("grid is crossed out when absent and the car appears only when the charger 
   assert.ok(container.querySelector(".flow").classList.contains("car-visible"));
   assert.match(document.getElementById("flow-aux-w").textContent, /kW|W/);
   assert.match(document.getElementById("flow-aux-daily").textContent, /Hoy/);
+});
+
+
+function plateBox(document, id) {
+  const n = document.getElementById(id);
+  return {
+    x: Number(n.getAttribute("x")),
+    y: Number(n.getAttribute("y")),
+    w: Number(n.getAttribute("width")),
+    h: Number(n.getAttribute("height")),
+  };
+}
+
+function pathPoints(d) {
+  const nums = [];
+  const re = /([MLHVC])\s*(-?[\d.]+(?:\s*,?\s*-?[\d.]+)*)/g;
+  let m, x = 0, y = 0;
+  const pts = [];
+  while ((m = re.exec(String(d || "")))) {
+    const cmd = m[1];
+    const vals = m[2].trim().split(/[\s,]+/).map(Number);
+    if (cmd === "M" || cmd === "L") { x = vals[0]; y = vals[1]; }
+    else if (cmd === "H") { x = vals[0]; }
+    else if (cmd === "V") { y = vals[0]; }
+    else if (cmd === "C") { x = vals[4]; y = vals[5]; }
+    pts.push({ x, y });
+  }
+  return pts;
+}
+
+function onPlateEdge(pt, box, tol = 1.5) {
+  const inX = pt.x >= box.x - tol && pt.x <= box.x + box.w + tol;
+  const inY = pt.y >= box.y - tol && pt.y <= box.y + box.h + tol;
+  const onV = Math.abs(pt.x - box.x) <= tol || Math.abs(pt.x - (box.x + box.w)) <= tol;
+  const onH = Math.abs(pt.y - box.y) <= tol || Math.abs(pt.y - (box.y + box.h)) <= tol;
+  return inX && inY && (onV || onH);
+}
+
+function setSize(container, document, w, h) {
+  const wrap = document.getElementById("powerFlow") || container.querySelector(".flow");
+  wrap.clientWidth = w;
+  wrap.clientHeight = h;
+  return wrap;
+}
+
+function assertGlyphCentered(document, FlowView, glyphId, plateId) {
+  const plate = plateBox(document, plateId);
+  const b = FlowView.glyphBounds[glyphId];
+  const tr = document.getElementById(glyphId).getAttribute("transform") || "";
+  const m = /translate\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/.exec(tr);
+  assert.ok(m, `${glyphId} has a translate`);
+  const tx = Number(m[1]), ty = Number(m[2]);
+  const expX = plate.x + (plate.w - b.w) / 2 - b.x;
+  const expY = plate.y + (plate.h - b.h) / 2 - b.y;
+  assert.ok(Math.abs(tx - expX) < 0.6, `${glyphId} x ${tx} vs ${expX}`);
+  assert.ok(Math.abs(ty - expY) < 0.6, `${glyphId} y ${ty} vs ${expY}`);
+}
+
+function assertLinesJoin(document, pairs) {
+  for (const [lineId, aId, bId] of pairs) {
+    const pts = pathPoints(document.getElementById(lineId).getAttribute("d"));
+    assert.ok(pts.length >= 2, `${lineId} has a path`);
+    const start = pts[0], end = pts[pts.length - 1];
+    const a = plateBox(document, aId);
+    const b = plateBox(document, bId);
+    assert.ok(onPlateEdge(start, a), `${lineId} start ${JSON.stringify(start)} must sit on ${aId} ${JSON.stringify(a)}`);
+    assert.ok(onPlateEdge(end, b), `${lineId} end ${JSON.stringify(end)} must sit on ${bId} ${JSON.stringify(b)}`);
+  }
+}
+
+const NODE_PAIRS = [
+  ["line-solar", "plate-solar", "plate-inv"],
+  ["line-bat", "plate-bat", "plate-inv"],
+  ["line-grid", "plate-inv", "plate-grid"],
+  ["line-house", "plate-inv", "plate-house"],
+];
+
+const GLYPHS = [
+  ["glyph-bat", "plate-bat"],
+  ["glyph-inv", "plate-inv"],
+  ["glyph-grid", "plate-grid"],
+  ["glyph-house", "plate-house"],
+  ["glyph-car", "plate-aux"],
+];
+
+test("wide layout (desktop, tablet, landscape phone) joins every node and centres the drawings", () => {
+  const { FlowView, container, document } = loadFlow();
+  FlowView.mount(container);
+  for (const [w, h] of [[1440, 900], [1024, 768], [844, 390]]) {
+    setSize(container, document, w, h);
+    FlowView.layout(false);
+    assert.equal(document.querySelector("svg").getAttribute("viewBox"), "0 0 1000 700");
+    assertLinesJoin(document, NODE_PAIRS);
+    GLYPHS.slice(0, 4).forEach(([g, p]) => assertGlyphCentered(document, FlowView, g, p));
+    // Without a car, the house sits under the inverter, not shifted to the left.
+    const house = plateBox(document, "plate-house");
+    const inv = plateBox(document, "plate-inv");
+    assert.ok(Math.abs((house.x + house.w / 2) - (inv.x + inv.w / 2)) < 1);
+    FlowView.layout(true);
+    assertLinesJoin(document, NODE_PAIRS.concat([["line-aux", "plate-inv", "plate-aux"]]));
+    GLYPHS.forEach(([g, p]) => assertGlyphCentered(document, FlowView, g, p));
+    assert.equal(document.getElementById("line-aux").getAttribute("visibility"), "visible");
+  }
+});
+
+test("portrait phone layout joins grid and house to the inverter and centres every drawing", () => {
+  const { FlowView, container, document } = loadFlow();
+  FlowView.mount(container);
+  setSize(container, document, 390, 844);
+  assert.equal(FlowView.isPortrait(), true);
+  FlowView.layout(false);
+  assert.equal(document.querySelector("svg").getAttribute("viewBox"), "0 0 1000 936");
+  const inv = plateBox(document, "plate-inv");
+  const grid = plateBox(document, "plate-grid");
+  const house = plateBox(document, "plate-house");
+  const bat = plateBox(document, "plate-bat");
+  // 2×2: battery | inverter / grid | house
+  assert.ok(grid.y > inv.y + inv.h - 1, "grid is under the mid row");
+  assert.ok(house.y > inv.y + inv.h - 1, "house is under the mid row");
+  assert.ok(Math.abs(house.x - inv.x) < 1, "house stays in the inverter column");
+  assert.ok(Math.abs(grid.x - bat.x) < 1, "grid stays in the battery column");
+  assertLinesJoin(document, NODE_PAIRS);
+  GLYPHS.slice(0, 4).forEach(([g, p]) => assertGlyphCentered(document, FlowView, g, p));
+  // Group transforms must stay identity so line coordinates match the plates.
+  for (const id of ["node-mid", "node-low", "node-house", "node-aux", "plate-grid"]) {
+    const tr = document.getElementById(id).getAttribute("transform") || "";
+    assert.ok(tr === "" || tr === "translate(0,0)", id + " transform " + tr);
+  }
+  FlowView.layout(true);
+  assert.equal(document.querySelector("svg").getAttribute("viewBox"), "0 0 1000 1226");
+  assertLinesJoin(document, NODE_PAIRS.concat([["line-aux", "plate-inv", "plate-aux"]]));
+  GLYPHS.forEach(([g, p]) => assertGlyphCentered(document, FlowView, g, p));
 });

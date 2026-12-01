@@ -5,6 +5,8 @@ Cliente fino de Home Assistant: este módulo no guarda ni calcula históricos.
 - GET  /api/energy/map     mapa de pantallas y entidades
 - GET  /api/energy/state   estados solo de las entidades del mapa
 - GET  /api/energy/flow    instantánea del flujo (W, kWh, autarquía, dirección)
+- GET  /api/energy/options capacidad de batería y origen del valor
+- PUT  /api/energy/options guarda la capacidad (solo administradores)
 - POST /api/energy/control control deliberado del mapa, con dry_run
 
 Las llamadas reales las hace el servidor con el token de la petición
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -39,6 +42,12 @@ _ALLOWED = {
 _KW_UNITS = {"kw", "kilowatt", "kilowatts"}
 _W_UNITS = {"w", "watt", "watts"}
 FLOW_DEADBAND_W = 1.0
+DEFAULT_BATTERY_CAPACITY_WH = 8200.0
+DEFAULT_CHARGE_SOC_MAX = 100.0
+ADDON_OPTIONS_FILE = Path(os.environ.get("DATA_DIR", "/data")) / "options.json"
+UI_OPTIONS_FILE = Path(os.environ.get("DATA_DIR", "/data")) / "energy_options.json"
+KNOWN_CAPACITY_WH = "sensor.battery_capacity_wh"
+KNOWN_CAPACITY_KWH = "sensor.inverter_battery_capacity"
 # Grid CT values without a unit, at or under this, are kW (the Lovelace card
 # auto-converts sensor.inverter_external_consumption, whose unit is kW).
 _GRID_BARE_KW_MAX = 100.0
@@ -262,6 +271,117 @@ def vehicle_connected(status: str | None, aux_w: float | None) -> bool:
     return bool(aux_w is not None and aux_w > FLOW_DEADBAND_W)
 
 
+
+def _read_json_dict(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_addon_options(path: Path | None = None) -> dict:
+    return _read_json_dict(path or ADDON_OPTIONS_FILE)
+
+
+def load_ui_energy_options(path: Path | None = None) -> dict:
+    return _read_json_dict(path or UI_OPTIONS_FILE)
+
+
+def save_ui_energy_options(data: dict, path: Path | None = None) -> dict:
+    dest = Path(path or UI_OPTIONS_FILE)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cleaned = {}
+    if "battery_capacity_wh" in data:
+        try:
+            val = float(data["battery_capacity_wh"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("battery_capacity_wh must be a number") from exc
+        if val < 0 or val > 200000:
+            raise ValueError("battery_capacity_wh out of range")
+        cleaned["battery_capacity_wh"] = int(val) if val == int(val) else val
+    dest.write_text(json.dumps(cleaned, indent=2) + "\n", encoding="utf-8")
+    return cleaned
+
+
+def _positive_capacity(value) -> float | None:
+    """A configured Wh value. 0 means “automatic” (not a capacity)."""
+    if value is None or value == "":
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    if n < 0:
+        return None
+    return n
+
+
+def sensor_capacity_wh(states: dict, energy_map: dict | None = None) -> float | None:
+    """Live capacity from HA, if the entity exists and is a sensible number."""
+    m = energy_map or {}
+    ents = (m.get("flow") or {}).get("entities") or {}
+    states = states or {}
+
+    def read(eid: str, scale: float) -> float | None:
+        if not eid:
+            return None
+        raw = state_number(states.get(eid) if eid in states else None)
+        if raw is None or raw <= 0:
+            return None
+        return raw * scale
+
+    # Mapped entities first, then the known sensors in this installation.
+    for key, scale in (("battery_capacity_sensor_wh", 1.0), ("battery_capacity_sensor_kwh", 1000.0)):
+        got = read(ents.get(key) or "", scale)
+        if got:
+            return got
+    wh = read(KNOWN_CAPACITY_WH, 1.0)
+    if wh:
+        # sensor.battery_capacity_wh is in Wh (8200). Reject tiny figures.
+        return wh if wh >= 100 else wh * 1000.0
+    kwh = read(KNOWN_CAPACITY_KWH, 1.0)
+    if kwh:
+        # sensor.inverter_battery_capacity is 8.2 kWh; a value already in Wh would be large.
+        return kwh * 1000.0 if kwh < 200 else kwh
+    return None
+
+
+def resolve_battery_capacity(
+    states: dict | None = None,
+    energy_map: dict | None = None,
+    *,
+    ui_options: dict | None = None,
+    addon_options: dict | None = None,
+) -> tuple[float, str]:
+    """Wh used for remaining energy and time-to-limit.
+
+    Priority: value saved in Energía settings, then the add-on option
+    (default 8200; 0 = automatic), then a live HA sensor, then the packaged
+    map default, then 8200 Wh.
+    """
+    ui = ui_options if ui_options is not None else load_ui_energy_options()
+    ui_val = _positive_capacity((ui or {}).get("battery_capacity_wh"))
+    if ui_val is not None and ui_val > 0:
+        return ui_val, "ui"
+    addon = addon_options if addon_options is not None else load_addon_options()
+    addon_val = _positive_capacity((addon or {}).get("battery_capacity_wh"))
+    # An explicit 0 in Energía settings means “automatic” and skips the add-on value.
+    if ui_val != 0.0 and addon_val is not None and addon_val > 0:
+        return addon_val, "addon"
+    # 0 (auto) or unset → sensor, then map, then default
+    sens = sensor_capacity_wh(states or {}, energy_map)
+    if sens:
+        return sens, "sensor"
+    try:
+        mapped = float(((energy_map or {}).get("flow") or {}).get("battery_capacity_wh") or 0)
+    except (TypeError, ValueError):
+        mapped = 0.0
+    if mapped > 0:
+        return mapped, "map"
+    return DEFAULT_BATTERY_CAPACITY_WH, "default"
+
+
 def battery_eta_seconds(
     soc: float | None,
     power_w: float | None,
@@ -270,19 +390,18 @@ def battery_eta_seconds(
     soc_min: float | None,
     soc_max: float | None,
 ) -> float | None:
-    """Seconds to the inverter SoC limit in the current direction.
+    """Seconds to the SoC target in the current direction, using |power_w|.
 
-    Charge estimate is omitted when no max-SoC entity is mapped (do not
-    invent 100 %). Discharge uses the mapped min SoC when present.
+    Charge uses the mapped max SoC when present, otherwise 100 % (there is
+    no max-SoC entity on this inverter; charging efficiency is not a SoC
+    cap). Discharge uses the mapped min SoC when present.
     """
     if soc is None or power_w is None or not capacity_wh:
         return None
     if abs(power_w) < FLOW_DEADBAND_W:
         return None
     if direction == "charge":
-        if soc_max is None:
-            return None
-        target = soc_max
+        target = DEFAULT_CHARGE_SOC_MAX if soc_max is None else soc_max
         if soc >= target:
             return 0.0
         delta_pct = target - soc
@@ -303,10 +422,7 @@ def build_flow(states: dict, energy_map: dict | None = None) -> dict:
     m = energy_map or load_map()
     flow = m.get("flow") or {}
     ents = flow.get("entities") or {}
-    try:
-        capacity = float(flow.get("battery_capacity_wh") or 7600)
-    except (TypeError, ValueError):
-        capacity = 7600.0
+    capacity, capacity_source = resolve_battery_capacity(states, m)
 
     def st(key: str):
         eid = ents.get(key)
@@ -356,6 +472,7 @@ def build_flow(states: dict, energy_map: dict | None = None) -> dict:
         "battery_daily_discharge_kwh": energy_kwh(st("battery_discharge_daily")),
         "battery_remaining_wh": remaining,
         "battery_capacity_wh": capacity,
+        "battery_capacity_source": capacity_source,
         "grid_w": grid_w,
         "grid_connected": grid_connected,
         "grid_daily_import_kwh": import_kwh,
@@ -418,6 +535,7 @@ def create_blueprint(
     is_ws_connected: Callable[[], bool],
     invoke_service: Callable[[str, str, dict], tuple],
     map_path: Path = MAP_FILE,
+    is_admin: Callable[[], bool] | None = None,
 ) -> Blueprint:
     bp = Blueprint("energy", __name__)
 
@@ -438,6 +556,47 @@ def create_blueprint(
     @bp.route("/api/energy/map", methods=["GET"])
     def energy_map():
         return jsonify(_map())
+
+    def _options_payload():
+        m = _map()
+        indexed = _states_index()
+        for key in ("battery_capacity_sensor_wh", "battery_capacity_sensor_kwh"):
+            eid = ((m.get("flow") or {}).get("entities") or {}).get(key)
+            if eid and eid not in indexed:
+                one = get_state(eid)
+                if isinstance(one, dict) and one.get("entity_id"):
+                    indexed[one["entity_id"]] = one
+        for eid in (KNOWN_CAPACITY_WH, KNOWN_CAPACITY_KWH):
+            if eid not in indexed:
+                one = get_state(eid)
+                if isinstance(one, dict) and one.get("entity_id"):
+                    indexed[one["entity_id"]] = one
+        ui = load_ui_energy_options()
+        addon = load_addon_options()
+        cap, source = resolve_battery_capacity(indexed, m, ui_options=ui, addon_options=addon)
+        return {
+            "battery_capacity_wh": cap,
+            "battery_capacity_source": source,
+            "ui_battery_capacity_wh": (ui or {}).get("battery_capacity_wh"),
+            "addon_battery_capacity_wh": (addon or {}).get("battery_capacity_wh"),
+            "sensor_battery_capacity_wh": sensor_capacity_wh(indexed, m),
+            "default_battery_capacity_wh": DEFAULT_BATTERY_CAPACITY_WH,
+        }
+
+    @bp.route("/api/energy/options", methods=["GET"])
+    def energy_options():
+        return jsonify(_options_payload())
+
+    @bp.route("/api/energy/options", methods=["PUT"])
+    def energy_options_put():
+        if is_admin is not None and not is_admin():
+            return jsonify({"ok": False, "error": "Solo administradores"}), 403
+        body = request.get_json(silent=True) or {}
+        try:
+            save_ui_energy_options(body)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, **_options_payload()})
 
     @bp.route("/api/energy/state", methods=["GET"])
     def energy_state():

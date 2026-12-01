@@ -14,7 +14,7 @@ Service calls through the add-on are limited to floor-plan controls (toggle, cov
 
 **Dispositivos and Energía**
 
-Version 3.4.0 is one add-on. The bottom buttons **Dispositivos** and **Energía** switch the two sub-apps. Dispositivos is the floor plan (view mode, edit mode, bulk colours, cover position, floor swipe). The floor switcher and the Edit button stay in that sub-app. Energía is the car-charging, solar/inverter and battery panel, plus a live power-flow view (solar strings, inverter, battery, grid, house and car).
+Version 3.4.0 is one add-on. The bottom buttons **Dispositivos** and **Energía** switch the two sub-apps. Dispositivos is the floor plan (view mode, edit mode, bulk colours, cover position, floor swipe). The strip under the drawing is a garden zone for elements placed outside the plan; the floor switcher and the Edit button float over it as an overlay. Existing positions are kept. Energía is the car-charging, solar/inverter and battery panel, plus a live power-flow view (solar strings, inverter, battery, grid, house and car).
 
 Updating from 3.3.0 keeps the same slug, so the installed add-on updates in place and existing floor plans in the add-on data directory are kept. Take a backup before you update. Since 3.4.2 Energía controls start in live mode and are sent to Home Assistant. Test mode (dry-run) is on only when you tick «Modo prueba» in Energía → ⚙ Ajustes and press Guardar (`localStorage` key `hadomotics.energy.testmode` = `1`); the old `hadomotics.energy.dryrun` key is ignored and removed. Inside Home Assistant those controls run as the signed-in user. The draft add-on from `feature/carga-energia` is superseded by this release; uninstall it if it is still present. Host port 8099 stays closed.
 
@@ -70,7 +70,7 @@ Every plan element uses the same badge as the appliances: a ring, a dark plate a
 
 **Energy flow (3.9.0)**
 
-The Flujo tab is a single responsive diagram: one production block with a panel per PV string, an inverter with its power only, a battery filled by SoC (remaining kWh in-image, time-to-min when discharging; time-to-max is hidden if the inverter has no max-SoC entity), grid and house glyphs with daily totals, and the car only when the charger reports a vehicle session.
+The Flujo tab is a single responsive diagram: one production block with a panel per PV string, an inverter with its power only, a battery filled by SoC (remaining kWh in-image, time-to-min when discharging, time-to-full when charging — 100 % if the inverter has no max-SoC entity), grid and house glyphs with daily totals, and the car only when the charger reports a vehicle session. Glyphs stay centred in their plates and flow lines join the plate edges on desktop, tablet and phone (portrait and landscape). Battery capacity defaults to 8200 Wh (8.2 kWh) and is set in Energía settings or the add-on option `battery_capacity_wh` (0 = use the HA sensor).
 
 **Elements outside the floor plan**
 
