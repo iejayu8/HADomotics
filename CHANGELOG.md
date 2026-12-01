@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.9.1
+
+### Changed
+- **Arranque del add-on.** En 3.9.0 el Dockerfile no copiaba `tariffs.py` a la imagen, así que al actualizar el servidor moría al importar Energía (`ModuleNotFoundError: No module named 'tariffs'`). Esta versión lo incluye, añade `tzdata` para la zona Europe/Madrid en Alpine y un test de regresión que comprueba que la imagen lleva todos los módulos locales, tanto al actualizar desde 3.8.0 (options.json sin las claves nuevas) como en una instalación limpia.
+
 ## 3.9.0
 
 ### Changed
