@@ -1,6 +1,6 @@
 HADomotics is a project structured into multiple components, including a backend module, a custom Lovelace card, and a test suite. This repository contains the source code, configuration files, and development assets for the project.
 
-Latest addon version: 3.8.0
+Latest addon version: 3.9.0
 
 **Access**
 
@@ -64,9 +64,13 @@ Actions use real Home Assistant services, like the other controls: inside Home A
 
 Upgrading from 3.7.0: the three hard-coded appliances are gone and nothing is created automatically; add them again with the steps above. The old `appliance_positions` key is dropped on the next save.
 
-**Element icons (3.8.0)**
+**Element icons (3.9.0)**
 
-Plan elements use built-in inline SVG icons in one style (24 grid, 1.8 round stroke, off / on / unavailable states), chosen from the type, domain, device class and name: blind (slats follow the position), interior garage door, exterior door / gate, door, window, light, day mode, night mode, scene, heat pump / climate, temperature, humidity, energy, pool pump, switch, plug, sensor, motion, camera, alarm, siren, EV charger, fan, lock, speaker, indicator, generic and the three appliances. **Icono en el plano** in the element panel overrides the choice. The MDI icon field is still used by the Lovelace card.
+Every plan element uses the same badge as the appliances: a ring, a dark plate and a large inline SVG (24 grid, 1.8 round stroke), in **Redondo** or **Cuadrado** (rounded corners; default round). States: off, on, unavailable and alert. The catalogue adds a double blind, a 1-way valve, a 2-way valve, an air-source split (cool / heat / fan) and underfloor heating; aerothermia is only used when the name says so. Icons are still chosen from the type, domain, device class, name and climate modes; **Icono en el plano** and **Forma del icono** in the element panel override the choice. The MDI icon field is still used by the Lovelace card, not on the plan.
+
+**Energy flow (3.9.0)**
+
+The Flujo tab is a single responsive diagram: one production block with a panel per PV string, an inverter with its power only, a battery filled by SoC (remaining kWh in-image, time-to-min when discharging; time-to-max is hidden if the inverter has no max-SoC entity), grid and house glyphs with daily totals, and the car only when the charger reports a vehicle session.
 
 **Elements outside the floor plan**
 

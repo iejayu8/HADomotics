@@ -13,6 +13,31 @@
   color: var(--txt);
   overflow: auto;
   font: 15px/1.35 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  min-height: 0;
+}
+#appEnergia.energy-flow-active {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+#appEnergia.energy-flow-active .energy-top,
+#appEnergia.energy-flow-active .energy-tabs,
+#appEnergia.energy-flow-active .banner { flex: none; }
+#appEnergia.energy-flow-active #screens {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  width: 100%;
+  padding: 8px;
+  display: flex;
+}
+#appEnergia.energy-flow-active .screen.flow-screen.active {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex !important;
+  flex-direction: column;
 }
 #appEnergia .energy-top {
   position: sticky;
@@ -208,38 +233,101 @@
   max-width: 90%;
 }
 
-/* Power flow */
+/* Power flow: fills the Energía pane like the Devices plan (no leftover scroll). */
 #appEnergia .flow {
   background: #0e1728;
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 12px;
-  overflow: auto;
+  padding: 4px;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
-#appEnergia .flow svg { width: 100%; height: auto; min-width: 720px; display: block; }
-#appEnergia .flow .node-title { font-size: 13px; font-weight: 700; fill: #e5e7eb; }
-#appEnergia .flow .node-sub { font-size: 11px; fill: #94a3b8; }
-#appEnergia .flow .node-val { font-size: 16px; font-weight: 700; fill: #e5e7eb; }
-#appEnergia .flow .unavail { fill: #f59e0b; font-style: italic; font-size: 12px; font-weight: 500; }
-#appEnergia .flow .flow-line { fill: none; stroke-linecap: round; }
+#appEnergia .flow svg {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: block;
+}
+#appEnergia .flow .node-plate {
+  fill: #131c2e;
+  stroke: #22304a;
+  stroke-width: 1.4;
+}
+#appEnergia .flow .node-title { font-size: 15px; font-weight: 700; fill: #e5e7eb; }
+#appEnergia .flow .node-sub { font-size: 13px; fill: #94a3b8; }
+#appEnergia .flow .node-val { font-size: 18px; font-weight: 700; fill: #e5e7eb; }
+#appEnergia .flow .unavail { fill: #f59e0b; font-style: italic; font-size: 13px; font-weight: 500; }
+#appEnergia .flow .flow-line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 #appEnergia .flow .flow-line.on {
-  stroke-dasharray: 7 9;
+  stroke-dasharray: 8 10;
   animation: flow-move 0.9s linear infinite;
 }
 #appEnergia .flow .flow-line.reverse { animation-direction: reverse; }
-@keyframes flow-move { to { stroke-dashoffset: -32; } }
-#appEnergia .flow-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  margin-top: 8px;
-  color: #94a3b8;
-  font-size: 12px;
+@keyframes flow-move { to { stroke-dashoffset: -36; } }
+
+#appEnergia .flow .panel-frame { fill: #8b9bb4; stroke: #c5d0e0; stroke-width: 1.2; }
+#appEnergia .flow .panel-frame.lit { fill: #a8b6cc; }
+#appEnergia .flow .panel-cell { fill: #0a1f3a; stroke: #1a3a5c; stroke-width: 0.6; }
+#appEnergia .flow .panel-cell.lit { fill: #123e72; stroke: #2a6aad; }
+#appEnergia .flow .panel-sheen { fill: rgba(255, 255, 255, 0.14); pointer-events: none; }
+
+#appEnergia .flow .inv-body { fill: #1b2438; stroke: #8b93a3; stroke-width: 1.8; }
+#appEnergia .flow .inv-fin { fill: #2a3348; stroke: #6b7386; stroke-width: 0.8; }
+#appEnergia .flow .inv-screen { fill: #07111f; stroke: #38bdf8; stroke-width: 1.4; }
+
+#appEnergia .flow .bat-body { fill: #161e30; stroke: #9aa3b5; stroke-width: 2.2; }
+#appEnergia .flow .bat-cap { fill: #c5ccd8; stroke: #e5e7eb; stroke-width: 0.8; }
+#appEnergia .flow .bat-fill { fill: #38bdf8; }
+#appEnergia .flow.bat-charge .bat-fill { fill: #2d8721; }
+#appEnergia .flow.bat-discharge .bat-fill { fill: #9b2c2c; }
+#appEnergia .flow .flow-arrow { stroke: none; }
+
+#appEnergia .flow .grid-leg { fill: #2a3142; stroke: #9aa3b5; stroke-width: 1.6; }
+#appEnergia .flow .grid-beam { fill: none; stroke: #9aa3b5; stroke-width: 3; stroke-linecap: round; }
+#appEnergia .flow .grid-insulator { fill: #e5e7eb; stroke: #64748b; }
+#appEnergia .flow .grid-wire { fill: none; stroke: #94a3b8; stroke-width: 1.6; }
+#appEnergia .flow .grid-tower.absent { opacity: 0.45; }
+#appEnergia .flow .grid-x { stroke: #ef4444; stroke-width: 10; stroke-linecap: round; }
+
+#appEnergia .flow .house-body { fill: #1b2438; stroke: #d6d3d1; stroke-width: 2; }
+#appEnergia .flow .house-door { fill: #0b1220; stroke: #d6d3d1; stroke-width: 1.4; }
+#appEnergia .flow .house-window { fill: #38bdf8; opacity: 0.7; stroke: #e5e7eb; stroke-width: 1; }
+
+#appEnergia .flow .car-body { fill: #123524; stroke: #00b54b; stroke-width: 2; }
+#appEnergia .flow .car-window { fill: #0b1220; stroke: #86efac; stroke-width: 1.2; }
+#appEnergia .flow .car-wheel { fill: #0b1220; stroke: #cbd5e1; stroke-width: 2; }
+#appEnergia .flow .car-hub { fill: #94a3b8; }
+#appEnergia .flow .car-cable { fill: none; stroke: #334155; stroke-width: 3; stroke-linecap: round; }
+#appEnergia .flow .car-cable.on {
+  stroke: #00b54b;
+  stroke-dasharray: 8 8;
+  animation: flow-move 0.8s linear infinite;
 }
-#appEnergia .flow-legend i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  margin-right: 4px;
+
+/* Overrides: the Flujo tab must fill the pane (later rules above can shrink it). */
+#appEnergia.energy-flow-active #screens {
+  max-width: none !important;
+  margin: 0 !important;
+  width: 100% !important;
+  box-sizing: border-box;
+}
+#appEnergia.energy-flow-active .screen.flow-screen.active {
+  display: flex !important;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+#appEnergia.energy-flow-active .flow {
+  width: 100%;
+  height: 100%;
+}
+#appEnergia.energy-flow-active .flow svg {
+  width: 100%;
+  height: 100%;
 }

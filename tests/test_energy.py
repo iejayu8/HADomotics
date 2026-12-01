@@ -257,3 +257,64 @@ def test_flow_endpoint_uses_supplied_states(client):
     assert "directions" in body
     assert "colours" in body
     assert body["solar_w"] is None
+
+
+
+def test_vehicle_connected_uses_charger_status():
+    assert energy.vehicle_connected("Available", 0) is False
+    assert energy.vehicle_connected("Charging", 0) is True
+    assert energy.vehicle_connected("Preparing", 0) is True
+    assert energy.vehicle_connected("SuspendedEV", 0) is True
+    assert energy.vehicle_connected("SuspendedEVSE", 0) is True
+    assert energy.vehicle_connected("Finishing", 0) is True
+    assert energy.vehicle_connected("Faulted", 0) is True
+    # Sin entidad de estado: solo se infiere por potencia de carga, nunca por evse_connection.
+    assert energy.vehicle_connected(None, 0) is False
+    assert energy.vehicle_connected(None, None) is False
+    assert energy.vehicle_connected(None, 1800) is True
+
+
+def test_battery_eta_requires_real_limits_and_hides_charge_without_max():
+    # 50 % de 8000 Wh, descarga a 1000 W hasta 25 % → 2000 Wh / 1000 W = 2 h
+    assert energy.battery_eta_seconds(50, 1000, "discharge", 8000, 25, None) == pytest.approx(7200)
+    assert energy.battery_eta_seconds(25, 1000, "discharge", 8000, 25, None) == pytest.approx(0)
+    # Sin SoC máximo no se inventa el 100 %
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, None) is None
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, 100) == pytest.approx(14400)
+    assert energy.battery_eta_seconds(50, 0.5, "discharge", 8000, 25, None) is None
+    assert energy.battery_eta_seconds(None, 1000, "discharge", 8000, 25, None) is None
+
+
+def test_build_flow_eta_and_vehicle_from_mapped_entities():
+    m = energy.load_map()
+    ents = m["flow"]["entities"]
+    assert ents.get("battery_soc_min") == "number.inverter_battery_low_soc"
+    assert "battery_soc_max" not in ents
+    assert ents.get("aux_status") == "sensor.evse_charging_operational_state"
+    states = {
+        ents["battery_soc"]: _state(ents["battery_soc"], "50", "%"),
+        ents["battery_power"]: _state(ents["battery_power"], "1000", "W"),
+        ents["battery_soc_min"]: _state(ents["battery_soc_min"], "25", "%"),
+        ents["aux_status"]: _state(ents["aux_status"], "Available"),
+        ents["aux_power"]: _state(ents["aux_power"], "0", "W"),
+        ents["aux_connected"]: _state(ents["aux_connected"], "on"),
+        ents["inverter_power"]: _state(ents["inverter_power"], "800", "W"),
+    }
+    flow = energy.build_flow(states, m)
+    assert flow["battery_soc_min"] == pytest.approx(25)
+    assert flow["battery_soc_max"] is None
+    assert flow["directions"]["battery"] == "discharge"
+    # capacidad del mapa: 7600 Wh; 25 % de 7600 = 1900 Wh; 1900/1000*3600 = 6840 s
+    assert flow["battery_eta_seconds"] == pytest.approx(0.25 * 7600 / 1000 * 3600)
+    # evse_connection on + Available + 0 W → el coche no está conectado
+    assert flow["aux_connected"] is True
+    assert flow["aux_vehicle_connected"] is False
+    assert flow["aux_status"] == "Available"
+
+    states[ents["aux_status"]] = _state(ents["aux_status"], "Charging")
+    states[ents["aux_power"]] = _state(ents["aux_power"], "3100", "W")
+    states[ents["battery_power"]] = _state(ents["battery_power"], "-800", "W")
+    flow = energy.build_flow(states, m)
+    assert flow["aux_vehicle_connected"] is True
+    assert flow["directions"]["battery"] == "charge"
+    assert flow["battery_eta_seconds"] is None  # no hay SoC máximo

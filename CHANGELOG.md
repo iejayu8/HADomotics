@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.9.0
+
+### Changed
+- **Iconos unificados en el plano.** Todos los elementos (no solo los electrodomésticos) usan la misma placa: aro, fondo oscuro y un SVG grande, con estados encendido / apagado / no disponible / alarma. El campo nuevo **Forma del icono** permite elegir **Redondo** o **Cuadrado** (esquinas redondeadas). Si no se indica, se queda en redondo (compatible hacia atrás).
+  - Pictogramas nuevos, en el mismo trazo: persiana doble, válvula de 1 vía, válvula de 2 vías, bomba de aire / split (frío, calor o ventilación) y suelo radiante. La aerotermia se reserva para cuando el nombre lo dice; un clima genérico ya no se pinta como aerotermia.
+  - La detección automática (`autoKey`) reconoce el dominio `valve` y las palabras válvula/valve (2 vías si el nombre lo dice o si hay dos válvulas hermanas en el mismo dispositivo); en `climate`, suelo radiante (por nombre o por «suelo» y solo calor), bomba de aire / split (por nombre o por modos frío/ventilación) y aerotermia solo si el nombre lo indica. El cargador sigue detectándose por evse/charger/wallbox.
+  - Los iconos ya existentes (luces, depuradora, persiana, garaje interior, puerta exterior, cargador, termómetro, etc.) se han afinado. En el plano no se usan iconos MDI ni de Home Assistant. El campo MDI se mantiene para la tarjeta Lovelace (fuera de este add-on).
+- **Flujo de Energía redibujado** para que quepa en la ventana (escritorio, tableta y móvil, vertical y horizontal) como el plano de Dispositivos, sin un scroll extra.
+  - **Producción:** un solo bloque sustituye las cuatro cajas de PV1, PV2, PV3 y Solar. Hay un dibujo de placa por string, con su potencia instantánea (sin voltios ni amperios), más el total instantáneo y el acumulado del día.
+  - **Inversor:** el equipo dibujado con su potencia. Fuera modo, V, Hz, temperaturas, programa y autarquía.
+  - **Batería:** una pila cuyo relleno sigue el SoC instantáneo; la potencia que entra o sale se ve con una flecha. Fuera los textos de SoC, estado y carga/descarga de hoy. La energía restante (kWh) va dentro del dibujo. Si la batería descarga, se estima el tiempo hasta el SoC mínimo del inversor (`number.inverter_battery_low_soc`). No hay entidad de SoC máximo en esta instalación: la estimación hasta la carga máxima no se muestra (no se inventa el 100 %). Existe también `number.inverter_battery_shutdown_soc` (corte más bajo); no se usa para la estimación.
+  - **Red:** una torre con la potencia; el sentido del flujo indica importación o exportación, sin texto de estado. Si la red no está presente, la imagen sale tachada. El acumulado del día muestra importado y exportado.
+  - **Casa:** logotipo de casa, potencia y acumulado del día.
+  - **Coche:** solo aparece cuando el **cargador** reporta un vehículo, según `sensor.evse_charging_operational_state` (Preparing, Charging, SuspendedEV, SuspendedEVSE, Finishing o Faulted). El estado `Available` oculta el coche. No se usa `binary_sensor.evse_connection`, que solo indica que el EVSE está en línea. La carga se ve como flujo entrante, con la potencia instantánea y el acumulado del día.
+
 ## 3.8.0
 
 ### Changed

@@ -234,6 +234,8 @@
     activeTab = id;
     document.querySelectorAll("#appEnergia .screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + id));
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
+    const root = document.getElementById("appEnergia");
+    if (root) root.classList.toggle("energy-flow-active", id === "flujo");
     if (id === "flujo") refreshFlow();
   }
 

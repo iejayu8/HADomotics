@@ -233,6 +233,71 @@ def _bool_state(state: dict | None) -> bool | None:
     return None
 
 
+# Estados OCPP/Deye en los que hay un vehículo en el cargador.
+# "Available" es el único estado de "sin sesión". Faulted se trata como
+# sesión presente porque el coche puede seguir enchufado durante un fallo.
+AUX_VEHICLE_STATES = frozenset({
+    "preparing",
+    "charging",
+    "suspendedev",
+    "suspendedevse",
+    "finishing",
+    "faulted",
+})
+
+
+def vehicle_connected(status: str | None, aux_w: float | None) -> bool:
+    """True only when the charger reports a vehicle session.
+
+    binary_sensor.evse_connection is the charger being online, not a plug.
+    sensor.evse_charging_operational_state: Available = no vehicle.
+    If the status entity is missing, infer connected only from charging power
+    (do not invent a connection from evse_connection).
+    """
+    if status:
+        st = status.strip().lower().replace(" ", "").replace("_", "")
+        if st == "available":
+            return False
+        return st in AUX_VEHICLE_STATES
+    return bool(aux_w is not None and aux_w > FLOW_DEADBAND_W)
+
+
+def battery_eta_seconds(
+    soc: float | None,
+    power_w: float | None,
+    direction: str,
+    capacity_wh: float,
+    soc_min: float | None,
+    soc_max: float | None,
+) -> float | None:
+    """Seconds to the inverter SoC limit in the current direction.
+
+    Charge estimate is omitted when no max-SoC entity is mapped (do not
+    invent 100 %). Discharge uses the mapped min SoC when present.
+    """
+    if soc is None or power_w is None or not capacity_wh:
+        return None
+    if abs(power_w) < FLOW_DEADBAND_W:
+        return None
+    if direction == "charge":
+        if soc_max is None:
+            return None
+        target = soc_max
+        if soc >= target:
+            return 0.0
+        delta_pct = target - soc
+    elif direction == "discharge":
+        if soc_min is None:
+            return None
+        target = soc_min
+        if soc <= target:
+            return 0.0
+        delta_pct = soc - target
+    else:
+        return None
+    return (delta_pct / 100.0) * capacity_wh / abs(power_w) * 3600.0
+
+
 def build_flow(states: dict, energy_map: dict | None = None) -> dict:
     """Live power-flow snapshot. Missing or unavailable inputs stay None."""
     m = energy_map or load_map()
@@ -267,12 +332,22 @@ def build_flow(states: dict, energy_map: dict | None = None) -> dict:
     grid_connected = _bool_state(st("grid_connected"))
     directions = _directions(solar, battery_w, grid_w, inverter_w, aux_w, grid_connected)
     remaining = None if battery_soc is None else max(0.0, battery_soc) / 100.0 * capacity
+    battery_soc_min = state_number(st("battery_soc_min"))
+    battery_soc_max = state_number(st("battery_soc_max"))
+    aux_status = _text_state(st("aux_status"))
+    aux_vehicle = vehicle_connected(aux_status, aux_w)
     return {
         "solar_w": solar,
         "pv": pvs,
         "solar_daily_kwh": energy_kwh(st("pv_daily")),
         "battery_w": battery_w,
         "battery_soc": battery_soc,
+        "battery_soc_min": battery_soc_min,
+        "battery_soc_max": battery_soc_max,
+        "battery_eta_seconds": battery_eta_seconds(
+            battery_soc, battery_w, directions["battery"], capacity,
+            battery_soc_min, battery_soc_max,
+        ),
         "battery_state": _text_state(st("battery_state")),
         "battery_voltage_v": state_number(st("battery_voltage")),
         "battery_current_a": state_number(st("battery_current")),
@@ -295,6 +370,8 @@ def build_flow(states: dict, energy_map: dict | None = None) -> dict:
         "inverter_pattern": _text_state(st("inverter_pattern")),
         "aux_w": aux_w,
         "aux_connected": _bool_state(st("aux_connected")),
+        "aux_status": aux_status,
+        "aux_vehicle_connected": aux_vehicle,
         "aux_daily_kwh": energy_kwh(st("aux_daily")),
         "house_w": house_watts(inverter_w, aux_w),
         "load_daily_kwh": load_kwh,

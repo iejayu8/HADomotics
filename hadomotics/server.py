@@ -855,6 +855,12 @@ def list_elements(floor_id: str):
     return jsonify(floor.get("elements", []))
 
 
+def sanitize_icon_shape(value):
+    """round (por defecto) o square. Cualquier otro valor se ignora."""
+    s = str(value or "").strip().lower()
+    return s if s in ("round", "square") else "round"
+
+
 @app.route("/api/floors/<floor_id>/elements", methods=["POST"])
 def create_element(floor_id: str):
     config = load_config()
@@ -881,6 +887,8 @@ def create_element(floor_id: str):
     for key in ("rotation", "position", "service", "service_data", "svg_icon", "outside"):
         if key in data:
             element[key] = data[key]
+    if "icon_shape" in data:
+        element["icon_shape"] = sanitize_icon_shape(data.get("icon_shape"))
     if element["type"] in _appliances.kinds():
         element["appliance_entities"] = _appliances.sanitize_entities(
             element["type"], data.get("appliance_entities") or {}
@@ -906,11 +914,11 @@ def update_element(floor_id: str, element_id: str):
     updatable = [
         "type", "label", "entity_id", "icon", "x", "y", "width", "height",
         "color_on", "color_off", "tap_action", "rotation", "state_position",
-        "position", "service", "service_data", "svg_icon",
+        "position", "service", "service_data", "svg_icon", "icon_shape",
     ]
     for key in updatable:
         if key in data:
-            elem[key] = data[key]
+            elem[key] = sanitize_icon_shape(data[key]) if key == "icon_shape" else data[key]
     # Electrodomésticos: {rol: entity_id} limpio (roles del tipo, dominio correcto).
     if elem.get("type") in _appliances.kinds():
         if "appliance_entities" in data or "type" in data:

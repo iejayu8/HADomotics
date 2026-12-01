@@ -513,7 +513,9 @@
       "aux_connected": "binary_sensor.evse_connection",
       "aux_daily": "sensor.evse_today_ev_charge",
       "load_daily": "sensor.inverter_today_load_consumption",
-      "aux_max_power": "number.evse_charging_power_limit"
+      "aux_max_power": "number.evse_charging_power_limit",
+      "battery_soc_min": "number.inverter_battery_low_soc",
+      "aux_status": "sensor.evse_charging_operational_state"
     }
   }
 }
