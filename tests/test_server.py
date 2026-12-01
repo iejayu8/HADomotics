@@ -1417,7 +1417,11 @@ def test_ingress_non_admin_can_read_energy_but_not_control_or_stream(ingress_mem
     flow = ingress_member.get("/api/energy/flow")
     assert flow.status_code == 200
     assert "directions" in flow.get_json()
+    assert ingress_member.get("/api/energy/options").status_code == 200
+    tariffs = ingress_member.get("/api/energy/tariffs")
+    assert tariffs.status_code == 200
     assert ingress_member.get("/energia").status_code == 200
+    assert ingress_member.put("/api/energy/options", json={"tariff_tax_factor": 1.1}).status_code == 403
     assert ingress_member.get("/api/ha/stream").status_code == 403
     with patch("server.requests.post") as mock_post:
         denied = ingress_member.post(

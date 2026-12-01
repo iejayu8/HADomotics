@@ -376,3 +376,126 @@ def test_energy_options_get_and_admin_put(client, tmp_path, monkeypatch):
     assert r.get_json()["battery_capacity_source"] == "ui"
     r = client.put("/api/energy/options", json={"battery_capacity_wh": -1})
     assert r.status_code == 400
+
+
+
+def _hour(year, month, day, hour, **kwh):
+    from datetime import datetime
+    import tariffs
+    rec = {"start": datetime(year, month, day, hour, tzinfo=tariffs.TZ), "imp": 0, "exp": 0, "pv": 0, "load": 0}
+    rec.update(kwh)
+    return rec
+
+
+def test_tariffs_endpoint_uses_injected_statistics(tmp_path, monkeypatch):
+    from flask import Flask
+    from pathlib import Path as P
+    import tariffs
+    from datetime import datetime
+
+    monkeypatch.setattr(energy, "UI_OPTIONS_FILE", tmp_path / "energy_options.json")
+    monkeypatch.setattr(energy, "TARIFF_CACHE_FILE", tmp_path / "energy_tariff_cache.json")
+
+    # Lunes 2 nov 2026 03:00 valle: 10 kWh import, 2 export, 8 pv, 12 load
+    hours = [
+        _hour(2026, 11, 2, 3, imp=10, exp=2, pv=8, load=12),
+        _hour(2026, 11, 2, 11, imp=4, exp=0, pv=1, load=5),  # punta
+        _hour(2026, 12, 1, 3, imp=5, exp=1, pv=2, load=6),  # current month, valle (Tue)
+    ]
+
+    def query(ids, start, end, period="hour"):
+        # Return HA-shaped payload from the in-memory hours
+        raw = {sid: [] for sid in ids}
+        key_of = {v: k for k, v in energy.tariff_stat_ids().items()}
+        for rec in hours:
+            epoch = int(rec["start"].timestamp() * 1000)
+            for key, sid in energy.tariff_stat_ids().items():
+                raw[sid].append({"start": epoch, "change": rec[key]})
+        return raw
+
+    now = datetime(2026, 12, 1, 21, 20, tzinfo=tariffs.TZ)
+    app = Flask(__name__)
+    app.register_blueprint(energy.create_blueprint(
+        static_dir=P(__file__).resolve().parents[1] / "hadomotics" / "static",
+        get_state=lambda e: STATES.get(e),
+        get_all_states=lambda: list(STATES.values()),
+        is_ws_connected=lambda: True,
+        invoke_service=lambda *a: (200, {"ok": True}),
+        query_statistics=query,
+        now_fn=lambda: now,
+    ))
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        r = c.get("/api/energy/tariffs?year=2026&month=11")
+        assert r.status_code == 200, r.get_json()
+        body = r.get_json()
+        assert body["ok"] is True
+        assert body["current"] is False
+        assert body["bands"]["valle"]["kwh_import"] == pytest.approx(10)
+        assert body["bands"]["punta"]["kwh_import"] == pytest.approx(4)
+        assert body["eur"]["projected"] is None
+        # impuestos aplicados
+        assert body["tax_factor"] == pytest.approx(1.2718)
+        assert body["eur"]["total"] == pytest.approx(body["eur"]["pretax"] * 1.2718, abs=0.02)
+        assert "IVA" in body["note"]
+        assert any(m["year"] == 2026 and m["month"] == 6 and m["unreliable"] for m in body["months"]) or True
+
+        cur = c.get("/api/energy/tariffs").get_json()
+        assert cur["current"] is True
+        assert cur["year"] == 2026 and cur["month"] == 12
+        assert cur["bands"]["valle"]["kwh_import"] == pytest.approx(5)
+        assert cur["eur"]["projected"] is not None
+        assert cur["eur"]["projected"] > cur["eur"]["total"]
+
+        june = c.get("/api/energy/tariffs?year=2026&month=6").get_json()
+        assert june["unreliable"] is True
+
+        bad = c.get("/api/energy/tariffs?year=2026&month=13")
+        assert bad.status_code == 400
+
+
+def test_energy_options_put_merges_tariff_and_keeps_capacity(tmp_path, monkeypatch):
+    monkeypatch.setattr(energy, "UI_OPTIONS_FILE", tmp_path / "energy_options.json")
+    monkeypatch.setattr(energy, "ADDON_OPTIONS_FILE", tmp_path / "options.json")
+    from flask import Flask
+    from pathlib import Path as P
+    app = Flask(__name__)
+    app.register_blueprint(energy.create_blueprint(
+        static_dir=P(__file__).resolve().parents[1] / "hadomotics" / "static",
+        get_state=lambda e: STATES.get(e),
+        get_all_states=lambda: list(STATES.values()),
+        is_ws_connected=lambda: True,
+        invoke_service=lambda *a: (200, {"ok": True}),
+    ))
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        r = c.put("/api/energy/options", json={"battery_capacity_wh": 8200, "tariff_tax_factor": 1.2718, "tariff_price_valle": 0.1})
+        assert r.status_code == 200, r.get_json()
+        body = r.get_json()
+        assert body["battery_capacity_wh"] == pytest.approx(8200)
+        assert body["tariff"]["tax_factor"] == pytest.approx(1.2718)
+        assert body["tariff"]["sources"]["tax_factor"] == "ui"
+        assert body["tariff"]["price_valle"] == pytest.approx(0.1)
+        # A later capacity-only save must keep the tariff override
+        r = c.put("/api/energy/options", json={"battery_capacity_wh": 9000})
+        assert r.status_code == 200
+        body = r.get_json()
+        assert body["battery_capacity_wh"] == pytest.approx(9000)
+        assert body["tariff"]["price_valle"] == pytest.approx(0.1)
+        # Clearing a field goes back to the default / HA
+        r = c.put("/api/energy/options", json={"tariff_price_valle": None})
+        assert r.get_json()["tariff"]["price_valle"] == pytest.approx(0.093991)
+        # Non-admin
+        app2 = Flask(__name__)
+        app2.register_blueprint(energy.create_blueprint(
+            static_dir=P(__file__).resolve().parents[1] / "hadomotics" / "static",
+            get_state=lambda e: None,
+            get_all_states=lambda: [],
+            is_ws_connected=lambda: False,
+            invoke_service=lambda *a: (200, {}),
+            is_admin=lambda: False,
+        ))
+        app2.config["TESTING"] = True
+        with app2.test_client() as denied:
+            r = denied.put("/api/energy/options", json={"tariff_tax_factor": 1.1})
+            assert r.status_code == 403

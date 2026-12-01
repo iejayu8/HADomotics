@@ -406,8 +406,8 @@ def _apply_cors(resp):
 
 # Floor-plan reads the Lovelace card needs. Writes, backups, and every
 # Home Assistant proxy route stay administrator-only.
-# Energy GETs are ingress reads (any signed-in user). POST /api/energy/control
-# and /api/ha/stream stay administrator-only.
+# Energy GETs (map, state, flow, options, tariffs) are ingress reads.
+# POST /api/energy/control and PUT /api/energy/options stay administrator-only, as does /api/ha/stream.
 _READ_ONLY_EXACT = {
     "/",
     "/index.html",
@@ -416,6 +416,8 @@ _READ_ONLY_EXACT = {
     "/api/energy/map",
     "/api/energy/state",
     "/api/energy/flow",
+    "/api/energy/options",
+    "/api/energy/tariffs",
     "/seguridad",
     "/api/security/map",
     "/api/security/state",
@@ -1288,6 +1290,52 @@ def _energy_invoke(domain: str, service: str, payload: dict):
     return 200, {"ok": True}
 
 
+
+def _query_ha_statistics(statistic_ids, start, end, period="hour"):
+    """Read-only Home Assistant long-term statistics (one-shot websocket)."""
+    token = get_ha_token()
+    if create_connection is None or not token:
+        raise RuntimeError("No hay conexión de solo lectura con Home Assistant")
+    start_iso = start.isoformat() if hasattr(start, "isoformat") else str(start)
+    end_iso = end.isoformat() if hasattr(end, "isoformat") else str(end)
+    ws = None
+    try:
+        ws = create_connection(HA_WS_URL, timeout=30)
+        hello = json.loads(ws.recv())
+        if hello.get("type") != "auth_required":
+            raise RuntimeError("Respuesta inesperada del WebSocket de Home Assistant")
+        ws.send(json.dumps({"type": "auth", "access_token": token}))
+        auth = json.loads(ws.recv())
+        if auth.get("type") != "auth_ok":
+            raise RuntimeError("Home Assistant no aceptó la lectura de estadísticas")
+        ws.settimeout(60)
+        ws.send(json.dumps({
+            "id": 1,
+            "type": "recorder/statistics_during_period",
+            "start_time": start_iso,
+            "end_time": end_iso,
+            "statistic_ids": list(statistic_ids or []),
+            "period": period,
+            "types": ["change"],
+        }))
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            msg = json.loads(ws.recv())
+            if msg.get("type") == "result" and msg.get("id") == 1:
+                if not msg.get("success"):
+                    err = (msg.get("error") or {}).get("message") or "error"
+                    raise RuntimeError(f"Estadísticas: {err}")
+                result = msg.get("result") or {}
+                return result if isinstance(result, dict) else {}
+        raise RuntimeError("Tiempo de espera agotado al leer las estadísticas")
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+
 app.register_blueprint(_energy_blueprint(
     static_dir=Path(app.static_folder),
     get_state=_energy_get_state,
@@ -1295,6 +1343,7 @@ app.register_blueprint(_energy_blueprint(
     is_ws_connected=lambda: _ha_ws_connected,
     invoke_service=_energy_invoke,
     is_admin=lambda: _request_is_admin(),
+    query_statistics=_query_ha_statistics,
 ))
 
 

@@ -101,6 +101,7 @@
   align-items: start;
 }
 #appEnergia .screen.flow-screen.active { display: block; }
+#appEnergia .screen.bill-screen.active { display: block; width: 100%; }
 #appEnergia .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -330,4 +331,151 @@
 #appEnergia.energy-flow-active .flow svg {
   width: 100%;
   height: 100%;
+}
+
+
+/* ---- Factura / tramos 2.0TD ---- */
+#appEnergia .bill {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 8px 4px 24px;
+  color: var(--txt);
+}
+#appEnergia .bill-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+#appEnergia .bill-head h2 { margin: 0 8px 0 0; font-size: 1.25rem; display: inline; }
+#appEnergia .bill-badge {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: .75rem;
+  color: #04263a;
+  background: var(--acc);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-weight: 700;
+}
+#appEnergia .bill-month { color: var(--mut); font-size: .85rem; }
+#appEnergia .bill-month select {
+  margin-left: 8px;
+  background: #1e293b;
+  color: var(--txt);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: .95rem;
+}
+#appEnergia .bill-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+}
+#appEnergia .bill-bands {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+#appEnergia .bill-band {
+  background: #1b2740;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+#appEnergia .bill-band h3 { margin: 0 0 6px; font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; }
+#appEnergia .bill-band-valle { border-top: 3px solid #22c55e; }
+#appEnergia .bill-band-llano { border-top: 3px solid #f59e0b; }
+#appEnergia .bill-band-punta { border-top: 3px solid #ef4444; }
+#appEnergia .bill-kwh { font-size: 1.35rem; font-weight: 700; }
+#appEnergia .bill-eur { color: var(--acc); font-weight: 700; margin-top: 2px; }
+#appEnergia .bill-sub { color: var(--mut); font-size: .8rem; margin-top: 4px; }
+#appEnergia .bill-close {
+  background: #1b2740;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+#appEnergia .bill-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  color: var(--mut);
+}
+#appEnergia .bill-row.bill-total,
+#appEnergia .bill-row.bill-proj {
+  color: var(--txt);
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 10px;
+  font-size: 1.05rem;
+}
+#appEnergia .bill-row.bill-total strong { color: var(--acc); font-size: 1.2rem; }
+#appEnergia .bill-note { color: var(--mut); font-size: .8rem; margin: 8px 0 0; }
+#appEnergia .bill-warn {
+  background: #3f1d1d;
+  color: #fecaca;
+  border: 1px solid #7f1d1d;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+#appEnergia .bill-score {
+  background: #1b2740;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+}
+#appEnergia .bill-score h3, #appEnergia .bill-score h4 { margin: 0 0 10px; }
+#appEnergia .bill-score h4 { margin-top: 14px; font-size: .85rem; color: var(--mut); font-weight: 600; }
+#appEnergia .bill-score-now { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+#appEnergia .bill-score-label { font-weight: 700; font-size: 1.05rem; }
+#appEnergia .bill-score-num { color: var(--mut); font-size: .9rem; }
+#appEnergia .bill-levels { display: flex; flex-direction: column; gap: 6px; }
+#appEnergia .bill-level {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 8px; border-radius: 10px; color: var(--mut);
+  border: 1px solid transparent;
+  opacity: .55;
+}
+#appEnergia .bill-level.on {
+  opacity: 1; color: var(--txt);
+  background: #0b1220; border-color: var(--line);
+}
+#appEnergia .bill-part { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; font-size: .85rem; }
+#appEnergia .bill-part-val { color: var(--mut); }
+#appEnergia .bill-bar {
+  grid-column: 1 / -1; height: 6px; background: #0b1220; border-radius: 99px; overflow: hidden;
+}
+#appEnergia .bill-bar i { display: block; height: 100%; background: var(--acc); border-radius: 99px; }
+#appEnergia .bill-loading, #appEnergia .bill-error { padding: 24px 8px; color: var(--mut); }
+#appEnergia .sheet .numctl input {
+  width: 12rem;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+#appEnergia .sheet .numctl input::-webkit-outer-spin-button,
+#appEnergia .sheet .numctl input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+#appEnergia .sheet textarea {
+  width: 100%;
+  background: #0b1220;
+  color: var(--txt);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+  resize: vertical;
+}
+@media (max-width: 820px) {
+  #appEnergia .bill-layout { grid-template-columns: 1fr; }
+  #appEnergia .bill-bands { grid-template-columns: 1fr; }
 }

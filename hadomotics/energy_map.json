@@ -519,5 +519,17 @@
       "battery_capacity_sensor_wh": "sensor.battery_capacity_wh",
       "battery_capacity_sensor_kwh": "sensor.inverter_battery_capacity"
     }
+  },
+  "tariff": {
+    "stat_import": "sensor.inverter_total_energy_import",
+    "stat_export": "sensor.inverter_total_energy_export",
+    "stat_pv": "sensor.inverter_total_production",
+    "stat_load": "sensor.inverter_total_load_consumption",
+    "price_valle": "input_number.precio_kwh_valle",
+    "price_llano": "input_number.precio_kwh_llano",
+    "price_punta": "input_number.precio_kwh_punta",
+    "compensation": "input_number.precio_kwh_compensacion",
+    "power_per_day": "sensor.coste_potencia_diario",
+    "tax_factor": "input_number.factor_impuestos_energia"
   }
 }

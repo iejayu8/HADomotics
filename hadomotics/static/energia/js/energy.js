@@ -192,8 +192,11 @@
     if (!main || !tabs) return;
     main.innerHTML = "";
     tabs.innerHTML = "";
-    const icons = { flujo: "⚡", coche: "🚗", solar: "☀️", bateria: "🔋" };
-    const screens = [{ id: "flujo", title: "Flujo", sections: [] }].concat(MAP.screens || []);
+    const icons = { flujo: "⚡", factura: "💶", coche: "🚗", solar: "☀️", bateria: "🔋" };
+    const screens = [
+      { id: "flujo", title: "Flujo", sections: [] },
+      { id: "factura", title: "Factura", sections: [] },
+    ].concat(MAP.screens || []);
     screens.forEach((sc) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -202,9 +205,10 @@
       b.onclick = () => showTab(sc.id);
       tabs.appendChild(b);
       const div = document.createElement("section");
-      div.className = "screen" + (sc.id === "flujo" ? " flow-screen" : "");
+      div.className = "screen" + (sc.id === "flujo" ? " flow-screen" : sc.id === "factura" ? " bill-screen" : "");
       div.id = "screen-" + sc.id;
       if (sc.id === "flujo" && window.FlowView) window.FlowView.mount(div);
+      if (sc.id === "factura" && window.TariffView) window.TariffView.mount(div);
       (sc.sections || []).forEach((se) => {
         const card = document.createElement("div");
         card.className = "card";
@@ -237,6 +241,7 @@
     const root = document.getElementById("appEnergia");
     if (root) root.classList.toggle("energy-flow-active", id === "flujo");
     if (id === "flujo") refreshFlow();
+    if (id === "factura" && window.TariffView) window.TariffView.load();
   }
 
   function renderDecision() {
@@ -481,6 +486,30 @@
           + sensor
           + " 0 = automático. Lo guardado aquí tiene prioridad sobre la opción del add-on.";
       }
+      const ui = o.ui_tariff || {};
+      const resolved = o.tariff || {};
+      const fill = (id, uiKey, resKey) => {
+        const el = $(id);
+        if (!el) return;
+        if (ui[uiKey] != null && ui[uiKey] !== "") el.value = String(ui[uiKey]);
+        else el.value = "";
+        if (!el.placeholder && resolved[resKey] != null) el.placeholder = String(resolved[resKey]);
+      };
+      fill("tariffValle", "tariff_price_valle", "price_valle");
+      fill("tariffLlano", "tariff_price_llano", "price_llano");
+      fill("tariffPunta", "tariff_price_punta", "price_punta");
+      fill("tariffComp", "tariff_compensation", "compensation");
+      fill("tariffPower", "tariff_power_eur_per_day", "power_eur_per_day");
+      fill("tariffTax", "tariff_tax_factor", "tax_factor");
+      const hol = $("tariffHolidays");
+      if (hol) hol.value = ui.tariff_holidays != null ? String(ui.tariff_holidays) : "";
+      const gf = $("tariffGoodFriday");
+      if (gf) gf.checked = ui.tariff_good_friday != null ? !!ui.tariff_good_friday : (resolved.include_good_friday !== false);
+      const th = $("tariffHint");
+      if (th && resolved.tax_factor != null) {
+        th.textContent = "En uso ahora: valle " + resolved.price_valle + " €/kWh, factor " + resolved.tax_factor
+          + ". El total de la pestaña Factura incluye IVA e impuesto eléctrico. Vacío = sensor de HA o el valor de la factura.";
+      }
     } catch (err) { /* ignore */ }
   }
 
@@ -517,25 +546,42 @@
       dryRun = $("dryRun").checked;
       localStorage.setItem(LS.dry, dryRun ? "1" : "0");
       applyDry();
+      const root = (window.HADomotics && window.HADomotics.panelRoot) ? window.HADomotics.panelRoot() : "";
+      const payload = {};
       const cap = $("battCap");
-      if (cap && cap.value !== "") {
-        const root = (window.HADomotics && window.HADomotics.panelRoot) ? window.HADomotics.panelRoot() : "";
-        try {
-          const r = await fetch(root + "/api/energy/options", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ battery_capacity_wh: Number(cap.value) }),
-          });
-          const body = await r.json().catch(() => ({}));
-          if (!r.ok) {
-            toast(body.error || "No se pudo guardar la capacidad (hace falta ser administrador)");
-            return;
-          }
-          if (window.FlowView) refreshFlow();
-        } catch (err) {
-          toast("No se pudo guardar la capacidad de la batería");
+      if (cap && cap.value !== "") payload.battery_capacity_wh = Number(cap.value);
+      const numOrAuto = (id) => {
+        const el = $(id);
+        if (!el) return undefined;
+        const v = el.value.trim();
+        return v === "" ? null : Number(v);
+      };
+      payload.tariff_price_valle = numOrAuto("tariffValle");
+      payload.tariff_price_llano = numOrAuto("tariffLlano");
+      payload.tariff_price_punta = numOrAuto("tariffPunta");
+      payload.tariff_compensation = numOrAuto("tariffComp");
+      payload.tariff_power_eur_per_day = numOrAuto("tariffPower");
+      payload.tariff_tax_factor = numOrAuto("tariffTax");
+      const hol = $("tariffHolidays");
+      payload.tariff_holidays = hol && hol.value.trim() ? hol.value.trim() : null;
+      const gf = $("tariffGoodFriday");
+      if (gf) payload.tariff_good_friday = gf.checked;
+      try {
+        const r = await fetch(root + "/api/energy/options", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          toast(body.error || "No se pudo guardar (hace falta ser administrador)");
           return;
         }
+        if (window.FlowView) refreshFlow();
+        if (window.TariffView && activeTab === "factura") window.TariffView.load();
+      } catch (err) {
+        toast("No se pudieron guardar los ajustes de Energía");
+        return;
       }
       toast(dryRun ? "Modo prueba activado: los controles no se enviarán" : "Ajustes guardados");
       $("settings").classList.add("hidden");
