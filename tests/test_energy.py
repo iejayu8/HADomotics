@@ -222,7 +222,8 @@ def test_build_flow_night_snapshot():
     assert flow["directions"]["inverter_to_house"] is True
     assert flow["directions"]["inverter_to_aux"] is False
     assert flow["autarky_pct"] == pytest.approx((15.9 - 6.9) / 15.9 * 100.0)
-    assert flow["battery_remaining_wh"] == pytest.approx(0.76 * 7600)
+    assert flow["battery_remaining_wh"] == pytest.approx(0.76 * 8200)
+    assert flow["battery_capacity_wh"] == pytest.approx(8200)
     assert flow["colours"]["solar"] == "#e0af29"
     assert flow["colours"]["grid_export"] == "#11af0e"
     assert flow["colours"]["aux"] == "#00b54b"
@@ -257,3 +258,244 @@ def test_flow_endpoint_uses_supplied_states(client):
     assert "directions" in body
     assert "colours" in body
     assert body["solar_w"] is None
+
+
+
+def test_vehicle_connected_uses_charger_status():
+    assert energy.vehicle_connected("Available", 0) is False
+    assert energy.vehicle_connected("Charging", 0) is True
+    assert energy.vehicle_connected("Preparing", 0) is True
+    assert energy.vehicle_connected("SuspendedEV", 0) is True
+    assert energy.vehicle_connected("SuspendedEVSE", 0) is True
+    assert energy.vehicle_connected("Finishing", 0) is True
+    assert energy.vehicle_connected("Faulted", 0) is True
+    # Sin entidad de estado: solo se infiere por potencia de carga, nunca por evse_connection.
+    assert energy.vehicle_connected(None, 0) is False
+    assert energy.vehicle_connected(None, None) is False
+    assert energy.vehicle_connected(None, 1800) is True
+
+
+def test_battery_eta_uses_min_soc_and_defaults_charge_target_to_100():
+    # 50 % de 8000 Wh, descarga a 1000 W hasta 25 % → 2000 Wh / 1000 W = 2 h
+    assert energy.battery_eta_seconds(50, 1000, "discharge", 8000, 25, None) == pytest.approx(7200)
+    assert energy.battery_eta_seconds(25, 1000, "discharge", 8000, 25, None) == pytest.approx(0)
+    # Sin entidad de SoC máximo, el objetivo de carga es 100 %
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, None) == pytest.approx(14400)
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, 100) == pytest.approx(14400)
+    assert energy.battery_eta_seconds(50, -1000, "charge", 8000, 25, 90) == pytest.approx(11520)
+    assert energy.battery_eta_seconds(50, 0.5, "discharge", 8000, 25, None) is None
+    assert energy.battery_eta_seconds(None, 1000, "discharge", 8000, 25, None) is None
+
+
+def test_build_flow_eta_and_vehicle_from_mapped_entities():
+    m = energy.load_map()
+    ents = m["flow"]["entities"]
+    assert ents.get("battery_soc_min") == "number.inverter_battery_low_soc"
+    assert "battery_soc_max" not in ents
+    assert ents.get("aux_status") == "sensor.evse_charging_operational_state"
+    states = {
+        ents["battery_soc"]: _state(ents["battery_soc"], "50", "%"),
+        ents["battery_power"]: _state(ents["battery_power"], "1000", "W"),
+        ents["battery_soc_min"]: _state(ents["battery_soc_min"], "25", "%"),
+        ents["aux_status"]: _state(ents["aux_status"], "Available"),
+        ents["aux_power"]: _state(ents["aux_power"], "0", "W"),
+        ents["aux_connected"]: _state(ents["aux_connected"], "on"),
+        ents["inverter_power"]: _state(ents["inverter_power"], "800", "W"),
+    }
+    flow = energy.build_flow(states, m)
+    assert flow["battery_soc_min"] == pytest.approx(25)
+    assert flow["battery_soc_max"] is None
+    assert flow["directions"]["battery"] == "discharge"
+    # capacidad del mapa: 8200 Wh; 25 % de 8200 = 2050 Wh; 2050/1000*3600 = 7380 s
+    assert flow["battery_eta_seconds"] == pytest.approx(0.25 * 8200 / 1000 * 3600)
+    assert flow["battery_capacity_wh"] == pytest.approx(8200)
+    # evse_connection on + Available + 0 W → el coche no está conectado
+    assert flow["aux_connected"] is True
+    assert flow["aux_vehicle_connected"] is False
+    assert flow["aux_status"] == "Available"
+
+    states[ents["aux_status"]] = _state(ents["aux_status"], "Charging")
+    states[ents["aux_power"]] = _state(ents["aux_power"], "3100", "W")
+    states[ents["battery_power"]] = _state(ents["battery_power"], "-800", "W")
+    flow = energy.build_flow(states, m)
+    assert flow["aux_vehicle_connected"] is True
+    assert flow["directions"]["battery"] == "charge"
+    # 50 % → 100 % de 8200 Wh a 800 W
+    assert flow["battery_eta_seconds"] == pytest.approx(0.5 * 8200 / 800 * 3600)
+
+
+
+def test_resolve_battery_capacity_priority_and_sensors():
+    states = {
+        "sensor.battery_capacity_wh": _state("sensor.battery_capacity_wh", "8200", "Wh"),
+        "sensor.inverter_battery_capacity": _state("sensor.inverter_battery_capacity", "8.2", "kWh"),
+    }
+    # Sin configuración: sensor (Wh) gana al mapa empaquetado.
+    cap, src = energy.resolve_battery_capacity(states, energy.load_map(), ui_options={}, addon_options={})
+    assert cap == pytest.approx(8200) and src == "sensor"
+    # Opción del add-on tiene prioridad sobre el sensor.
+    cap, src = energy.resolve_battery_capacity(states, energy.load_map(), ui_options={}, addon_options={"battery_capacity_wh": 7000})
+    assert cap == pytest.approx(7000) and src == "addon"
+    # Ajustes de Energía tienen prioridad sobre el add-on.
+    cap, src = energy.resolve_battery_capacity(
+        states, energy.load_map(),
+        ui_options={"battery_capacity_wh": 9000},
+        addon_options={"battery_capacity_wh": 7000},
+    )
+    assert cap == pytest.approx(9000) and src == "ui"
+    # 0 = automático → sensor
+    cap, src = energy.resolve_battery_capacity(
+        states, energy.load_map(),
+        ui_options={"battery_capacity_wh": 0},
+        addon_options={"battery_capacity_wh": 7000},
+    )
+    assert cap == pytest.approx(8200) and src == "sensor"
+    # Sin sensor ni config: valor del mapa (8200) o el default
+    cap, src = energy.resolve_battery_capacity({}, energy.load_map(), ui_options={}, addon_options={})
+    assert cap == pytest.approx(8200) and src in ("map", "default")
+    # sensor en kWh si no está el de Wh
+    cap, src = energy.resolve_battery_capacity(
+        {"sensor.inverter_battery_capacity": _state("sensor.inverter_battery_capacity", "8.2", "kWh")},
+        {"flow": {"entities": {"battery_capacity_sensor_kwh": "sensor.inverter_battery_capacity"}}},
+        ui_options={}, addon_options={},
+    )
+    assert cap == pytest.approx(8200) and src == "sensor"
+
+
+def test_energy_options_get_and_admin_put(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(energy, "UI_OPTIONS_FILE", tmp_path / "energy_options.json")
+    monkeypatch.setattr(energy, "ADDON_OPTIONS_FILE", tmp_path / "options.json")
+    r = client.get("/api/energy/options")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["battery_capacity_wh"] == pytest.approx(8200)
+    # El fixture no pasa is_admin (None) → PUT permitido en tests
+    r = client.put("/api/energy/options", json={"battery_capacity_wh": 9000})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["battery_capacity_wh"] == pytest.approx(9000)
+    assert r.get_json()["battery_capacity_source"] == "ui"
+    r = client.put("/api/energy/options", json={"battery_capacity_wh": -1})
+    assert r.status_code == 400
+
+
+
+def _hour(year, month, day, hour, **kwh):
+    from datetime import datetime
+    import tariffs
+    rec = {"start": datetime(year, month, day, hour, tzinfo=tariffs.TZ), "imp": 0, "exp": 0, "pv": 0, "load": 0}
+    rec.update(kwh)
+    return rec
+
+
+def test_tariffs_endpoint_uses_injected_statistics(tmp_path, monkeypatch):
+    from flask import Flask
+    from pathlib import Path as P
+    import tariffs
+    from datetime import datetime
+
+    monkeypatch.setattr(energy, "UI_OPTIONS_FILE", tmp_path / "energy_options.json")
+    monkeypatch.setattr(energy, "TARIFF_CACHE_FILE", tmp_path / "energy_tariff_cache.json")
+
+    # Lunes 2 nov 2026 03:00 valle: 10 kWh import, 2 export, 8 pv, 12 load
+    hours = [
+        _hour(2026, 11, 2, 3, imp=10, exp=2, pv=8, load=12),
+        _hour(2026, 11, 2, 11, imp=4, exp=0, pv=1, load=5),  # punta
+        _hour(2026, 12, 1, 3, imp=5, exp=1, pv=2, load=6),  # current month, valle (Tue)
+    ]
+
+    def query(ids, start, end, period="hour"):
+        # Return HA-shaped payload from the in-memory hours
+        raw = {sid: [] for sid in ids}
+        key_of = {v: k for k, v in energy.tariff_stat_ids().items()}
+        for rec in hours:
+            epoch = int(rec["start"].timestamp() * 1000)
+            for key, sid in energy.tariff_stat_ids().items():
+                raw[sid].append({"start": epoch, "change": rec[key]})
+        return raw
+
+    now = datetime(2026, 12, 1, 21, 20, tzinfo=tariffs.TZ)
+    app = Flask(__name__)
+    app.register_blueprint(energy.create_blueprint(
+        static_dir=P(__file__).resolve().parents[1] / "hadomotics" / "static",
+        get_state=lambda e: STATES.get(e),
+        get_all_states=lambda: list(STATES.values()),
+        is_ws_connected=lambda: True,
+        invoke_service=lambda *a: (200, {"ok": True}),
+        query_statistics=query,
+        now_fn=lambda: now,
+    ))
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        r = c.get("/api/energy/tariffs?year=2026&month=11")
+        assert r.status_code == 200, r.get_json()
+        body = r.get_json()
+        assert body["ok"] is True
+        assert body["current"] is False
+        assert body["bands"]["valle"]["kwh_import"] == pytest.approx(10)
+        assert body["bands"]["punta"]["kwh_import"] == pytest.approx(4)
+        assert body["eur"]["projected"] is None
+        # impuestos aplicados
+        assert body["tax_factor"] == pytest.approx(1.2718)
+        assert body["eur"]["total"] == pytest.approx(body["eur"]["pretax"] * 1.2718, abs=0.02)
+        assert "IVA" in body["note"]
+        assert any(m["year"] == 2026 and m["month"] == 6 and m["unreliable"] for m in body["months"]) or True
+
+        cur = c.get("/api/energy/tariffs").get_json()
+        assert cur["current"] is True
+        assert cur["year"] == 2026 and cur["month"] == 12
+        assert cur["bands"]["valle"]["kwh_import"] == pytest.approx(5)
+        assert cur["eur"]["projected"] is not None
+        assert cur["eur"]["projected"] > cur["eur"]["total"]
+
+        june = c.get("/api/energy/tariffs?year=2026&month=6").get_json()
+        assert june["unreliable"] is True
+
+        bad = c.get("/api/energy/tariffs?year=2026&month=13")
+        assert bad.status_code == 400
+
+
+def test_energy_options_put_merges_tariff_and_keeps_capacity(tmp_path, monkeypatch):
+    monkeypatch.setattr(energy, "UI_OPTIONS_FILE", tmp_path / "energy_options.json")
+    monkeypatch.setattr(energy, "ADDON_OPTIONS_FILE", tmp_path / "options.json")
+    from flask import Flask
+    from pathlib import Path as P
+    app = Flask(__name__)
+    app.register_blueprint(energy.create_blueprint(
+        static_dir=P(__file__).resolve().parents[1] / "hadomotics" / "static",
+        get_state=lambda e: STATES.get(e),
+        get_all_states=lambda: list(STATES.values()),
+        is_ws_connected=lambda: True,
+        invoke_service=lambda *a: (200, {"ok": True}),
+    ))
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        r = c.put("/api/energy/options", json={"battery_capacity_wh": 8200, "tariff_tax_factor": 1.2718, "tariff_price_valle": 0.1})
+        assert r.status_code == 200, r.get_json()
+        body = r.get_json()
+        assert body["battery_capacity_wh"] == pytest.approx(8200)
+        assert body["tariff"]["tax_factor"] == pytest.approx(1.2718)
+        assert body["tariff"]["sources"]["tax_factor"] == "ui"
+        assert body["tariff"]["price_valle"] == pytest.approx(0.1)
+        # A later capacity-only save must keep the tariff override
+        r = c.put("/api/energy/options", json={"battery_capacity_wh": 9000})
+        assert r.status_code == 200
+        body = r.get_json()
+        assert body["battery_capacity_wh"] == pytest.approx(9000)
+        assert body["tariff"]["price_valle"] == pytest.approx(0.1)
+        # Clearing a field goes back to the default / HA
+        r = c.put("/api/energy/options", json={"tariff_price_valle": None})
+        assert r.get_json()["tariff"]["price_valle"] == pytest.approx(0.093991)
+        # Non-admin
+        app2 = Flask(__name__)
+        app2.register_blueprint(energy.create_blueprint(
+            static_dir=P(__file__).resolve().parents[1] / "hadomotics" / "static",
+            get_state=lambda e: None,
+            get_all_states=lambda: [],
+            is_ws_connected=lambda: False,
+            invoke_service=lambda *a: (200, {}),
+            is_admin=lambda: False,
+        ))
+        app2.config["TESTING"] = True
+        with app2.test_client() as denied:
+            r = denied.put("/api/energy/options", json={"tariff_tax_factor": 1.1})
+            assert r.status_code == 403

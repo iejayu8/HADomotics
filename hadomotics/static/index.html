@@ -177,6 +177,15 @@
         </div>
 
         <div class="form-group">
+          <label for="propIconShape">Forma del icono</label>
+          <select id="propIconShape">
+            <option value="round">Redondo</option>
+            <option value="square">Cuadrado</option>
+          </select>
+          <small>Cuadrado: esquinas redondeadas. Si no se elige, el icono es redondo.</small>
+        </div>
+
+        <div class="form-group">
           <label for="propIcon">Icono MDI (tarjeta Lovelace)</label>
           <input type="text" id="propIcon" placeholder="lightbulb" />
         </div>
@@ -277,6 +286,27 @@
         <h2>Ajustes</h2>
         <p class="muted" id="modeInfo"></p>
         <label class="row"><input id="dryRun" type="checkbox"> Modo prueba (dry-run): no enviar servicios. Desactivado por defecto; se recuerda en este navegador.</label>
+        <label for="battCap">Capacidad de la batería (Wh)</label>
+        <div class="numctl"><input id="battCap" type="number" min="0" max="200000" step="100"></div>
+        <p class="muted" id="battCapHint">Por defecto 8200 Wh (8,2 kWh). 0 = usar el sensor de Home Assistant si existe. También se puede fijar en las opciones del add-on; lo guardado aquí tiene prioridad.</p>
+        <h3>Tarifa 2.0TD (factura)</h3>
+        <p class="muted">Vacío = usar el sensor de Home Assistant si existe, o el valor de tu factura. El total se muestra con impuestos (IVA + impuesto eléctrico).</p>
+        <label for="tariffValle">Precio valle (€/kWh)</label>
+        <div class="numctl"><input id="tariffValle" type="number" min="0" max="5" step="0.000001" placeholder="0.093991"></div>
+        <label for="tariffLlano">Precio llano (€/kWh)</label>
+        <div class="numctl"><input id="tariffLlano" type="number" min="0" max="5" step="0.000001" placeholder="0.138888"></div>
+        <label for="tariffPunta">Precio punta (€/kWh)</label>
+        <div class="numctl"><input id="tariffPunta" type="number" min="0" max="5" step="0.000001" placeholder="0.231734"></div>
+        <label for="tariffComp">Compensación de excedentes (€/kWh)</label>
+        <div class="numctl"><input id="tariffComp" type="number" min="0" max="5" step="0.000001" placeholder="0.076312"></div>
+        <label for="tariffPower">Término de potencia (€/día)</label>
+        <div class="numctl"><input id="tariffPower" type="number" min="0" max="50" step="0.000001" placeholder="1.349962"></div>
+        <label for="tariffTax">Factor de impuestos (1,2718 = IVA + IEE)</label>
+        <div class="numctl"><input id="tariffTax" type="number" min="0.5" max="3" step="0.0001" placeholder="1.2718"></div>
+        <p class="muted" id="tariffHint"></p>
+        <label class="row"><input id="tariffGoodFriday" type="checkbox" checked> Incluir Viernes Santo (festivo nacional)</label>
+        <label for="tariffHolidays">Festivos nacionales (MM-DD, solo estatales)</label>
+        <textarea id="tariffHolidays" rows="2" placeholder="01-01, 01-06, 05-01, 08-15, 10-12, 11-01, 12-06, 12-08, 12-25"></textarea>
         <div class="actions">
           <button id="btnSave" class="primary" type="button">Guardar</button>
           <button id="btnClose" type="button">Cerrar</button>
@@ -428,6 +458,7 @@
   <script src="static/js/app.js"></script>
   <script src="static/energia/js/transport.js"></script>
   <script src="static/energia/js/flow.js"></script>
+  <script src="static/energia/js/tariffs.js"></script>
   <script src="static/energia/js/energy.js"></script>
   <script src="static/seguridad/js/security.js"></script>
 </body>

@@ -148,6 +148,7 @@ function openElementProps(el) {
   $("propEntityId").value = el.entity_id || "";
   $("propIcon").value = el.icon || "";
   if ($("propSvgIcon")) $("propSvgIcon").value = el.svg_icon || "auto";
+  if ($("propIconShape")) $("propIconShape").value = (el.icon_shape === "square") ? "square" : "round";
   applianceFormFor(el);
   $("propColorOn").value = el.color_on || "#4CAF50";
   $("propColorOff").value = el.color_off || "#9E9E9E";
@@ -274,6 +275,7 @@ function saveElementProps(e) {
     entity_id: $("propEntityId").value.trim(),
     icon: $("propIcon").value.trim(),
     svg_icon: $("propSvgIcon") ? $("propSvgIcon").value : "auto",
+    icon_shape: $("propIconShape") ? $("propIconShape").value : "round",
     color_on: $("propColorOn").value,
     color_off: $("propColorOff").value,
     tap_action: $("propTapAction").value,
@@ -352,13 +354,54 @@ async function applyBulkColors(scope) {
 function elementIconSvg(el) {
   const I = window.HADomoticsIcons;
   if (!I) return "";
-  return I.forElement(el, el && el.entity_id ? entityStates[el.entity_id] : null);
+  return I.forElement(el, el && el.entity_id ? entityStates[el.entity_id] : null, entityStates);
 }
 
 const HA_APPL = () => window.HADomoticsAppliances;
 function isApplianceEl(el) {
   return !!(el && HA_APPL() && HA_APPL().isAppliance(el.type));
 }
+
+const APPLIANCE_BADGE = { fridge: "#7dd3fc", dishwasher: "#a78bfa", vacuum: "#34d399" };
+
+function iconShapeOf(el) {
+  const I = window.HADomoticsIcons;
+  if (I && typeof I.shape === "function") return I.shape(el) === "square" ? "square" : "round";
+  return el && el.icon_shape === "square" ? "square" : "round";
+}
+
+function badgeSizeOf(el) {
+  const w = Number(el && el.width) || 48;
+  const h = Number(el && el.height) || 48;
+  const side = Math.min(w, h);
+  if (side >= 40) return Math.round(Math.min(64, Math.max(40, side)));
+  return 44;
+}
+
+function badgeColorOf(el) {
+  if (isApplianceEl(el)) return APPLIANCE_BADGE[el.type] || "#38bdf8";
+  const classes = elementStateClasses(el);
+  const on = classes.includes("el-on") || classes.includes("running");
+  return on ? (el.color_on || "#4CAF50") : (el.color_off || "#9E9E9E");
+}
+
+/** Aro, fondo y contraste del icono unificado (redondo o cuadrado). */
+function applyElementBadge(div, el) {
+  if (!div || !el) return;
+  div.classList.remove("icon-shape-round", "icon-shape-square");
+  div.classList.add("icon-shape-" + iconShapeOf(el));
+  const color = badgeColorOf(el);
+  const classes = elementStateClasses(el);
+  const filled = (!isApplianceEl(el) && classes.includes("el-on")) || classes.includes("running");
+  div.style.setProperty("--badge-color", color);
+  div.style.setProperty("--badge-size", badgeSizeOf(el) + "px");
+  div.style.background = "transparent";
+  div.style.setProperty("--el-fg", filled ? _iconColorFor(color) : color);
+  const iconEl = div.querySelector(".el-icon");
+  const rotation = parseFloat(el.rotation) || 0;
+  if (iconEl) iconEl.style.transform = rotation ? `rotate(${-rotation}deg)` : "";
+}
+
 
 /** Clases de estado del elemento: el-on / el-off / el-unavailable y, en
  *  electrodomésticos, running / alert. */
@@ -591,8 +634,9 @@ function renderElements(elements) {
     const statePos = el.state_position || "bottom";
     
 
-    div.className = "element-overlay" + (viewMode ? " view-mode" : "") +
+    div.className = "element-overlay icon-badge" + (viewMode ? " view-mode" : "") +
       (statePos !== "none" ? ` state-pos-${statePos}` : "") +
+      " icon-shape-" + iconShapeOf(el) +
       (isApplianceEl(el) ? ` appliance-el appliance-${el.type}` : "");
     elementStateClasses(el).forEach((c) => div.classList.add(c));
     div.dataset.id = el.id;
@@ -609,8 +653,7 @@ function renderElements(elements) {
     div.style.top = `${pos.y}px`;
     div.style.width = `${el.width}px`;
     div.style.height = `${el.height}px`;
-    div.style.background = _getElementBackground(el);
-    div.style.setProperty("--el-fg", _iconColorFor(_getElementBackground(el)));
+    div.style.background = "transparent";
     div.style.transform = `rotate(${rotation}deg)`;
     div.style.transformOrigin = "center center";
     div.style.position = "absolute";
@@ -620,11 +663,12 @@ function renderElements(elements) {
     }
 
     div.innerHTML = `
-      <span class="el-icon"${rotation && !isApplianceEl(el) ? ` style="transform: rotate(${-rotation}deg)"` : ""}>${elementIconSvg(el)}</span>
+      <span class="el-icon">${elementIconSvg(el)}</span>
       <span class="el-label">${escapeHtml(el.label || "")}</span>
       ${stateText && statePos !== "none" ? `<span class="el-state">${escapeHtml(stateText)}</span>` : ""}
       ${!viewMode ? '<div class="resize-handle"></div>' : ""}
     `;
+    applyElementBadge(div, el);
 
     if (!viewMode) {
       div.addEventListener("mousedown", (e) => {
@@ -693,6 +737,29 @@ function renderDrawingOutline(crop) {
   cc.appendChild(o);
 }
 
+/** Franja bajo el dibujo (jardín) donde se colocan elementos fuera del plano.
+ *  No modifica las coordenadas guardadas de los elementos existentes. */
+function renderGardenZone(garden) {
+  const cc = $("canvasContainer");
+  if (!cc) return;
+  cc.querySelectorAll(":scope > .plan-garden-zone").forEach((e) => e.remove());
+  if (!garden || !(garden.h > 0) || !(garden.w > 0)) return;
+  const z = document.createElement("div");
+  z.className = "plan-garden-zone" + (viewMode ? " is-view" : " is-edit");
+  z.style.left = `${garden.x}px`;
+  z.style.top = `${garden.y}px`;
+  z.style.width = `${garden.w}px`;
+  z.style.height = `${garden.h}px`;
+  z.title = "Jardín: zona fuera del plano de la casa";
+  if (!viewMode) {
+    const lab = document.createElement("span");
+    lab.className = "plan-garden-label";
+    lab.textContent = "Jardín";
+    z.appendChild(lab);
+  }
+  cc.insertBefore(z, cc.firstChild);
+}
+
 /** Recorte de bordes blancos del plano actual (vista y edición: en edición
  *  se ve lo mismo que en vista, y alrededor queda fondo libre). */
 const CROP_LABEL_MARGIN = 18;
@@ -759,8 +826,7 @@ function updateElementStates() {
     const overlay = $("canvasContainer").querySelector(`[data-id="${el.id}"]`);
     if (!overlay) return;
 
-    overlay.style.background = _getElementBackground(el);
-    overlay.style.setProperty("--el-fg", _iconColorFor(_getElementBackground(el)));
+    overlay.style.background = "transparent";
     overlay.classList.remove("el-on", "el-off", "el-unavailable", "running", "alert", "unavailable");
     elementStateClasses(el).forEach((c) => overlay.classList.add(c));
     const iconEl = overlay.querySelector(".el-icon");
@@ -768,6 +834,7 @@ function updateElementStates() {
       const svg = elementIconSvg(el);
       if (iconEl.innerHTML !== svg) iconEl.innerHTML = svg;
     }
+    applyElementBadge(overlay, el);
 
     // Update live state text
     const statePos = el.state_position || "bottom";
@@ -1158,9 +1225,15 @@ async function placeElementAt(x, y) {
   $("canvasContainer").style.cursor = "default";
 
   try {
+    const body = { x, y, type: "button", label: "New Element" };
+    const HP = window.HADomoticsPlan;
+    if (HP && HP.isOutside && floorDrawingRect) {
+      const box = HP.visualBox ? HP.visualBox({ width: 60, height: 30 }, x, y) : { x, y, w: 60, h: 30 };
+      body.outside = HP.isOutside(box, floorDrawingRect);
+    }
     const el = await apiFetch(`/api/floors/${currentFloor.id}/elements`, {
       method: "POST",
-      body: JSON.stringify({ x, y, type: "button", label: "New Element" }),
+      body: JSON.stringify(body),
     });
     currentFloor.elements = currentFloor.elements || [];
     currentFloor.elements.push(el);
@@ -1640,8 +1713,8 @@ function fitFloorPlan() {
 
   if (!wrapper || !container || !img || !img.naturalWidth) return;
 
-  // Área útil real del contenedor (sin su padding; en modo vista el padding
-  // inferior deja sitio al dock flotante de plantas).
+  // Área útil real del contenedor (sin su padding). El dock de plantas y
+  // editar flota por encima; la franja inferior es el jardín, no un margen vacío.
   const cs = window.getComputedStyle(wrapper);
   const padL = parseFloat(cs.paddingLeft) || 0;
   const padR = parseFloat(cs.paddingRight) || 0;
@@ -1650,8 +1723,10 @@ function fitFloorPlan() {
   // Con el plano recortado al dibujo, un margen lateral deja ver las
   // etiquetas de los elementos pegados a las paredes exteriores.
   const cropMargin = currentPlanCrop() ? CROP_LABEL_MARGIN : 0;
-  const availableWidth = wrapper.clientWidth - padL - padR - 2 * cropMargin;
-  const availableHeight = wrapper.clientHeight - padT - padB;
+  const contentW = wrapper.clientWidth - padL - padR;
+  const contentH = wrapper.clientHeight - padT - padB;
+  const availableWidth = contentW - 2 * cropMargin;
+  const availableHeight = contentH;
 
   if (availableWidth <= 0 || availableHeight <= 0) return;
 
@@ -1673,6 +1748,9 @@ function fitFloorPlan() {
   // deja además un margen alrededor para poder soltar elementos en el fondo.
   const HP = window.HADomoticsPlan;
   const extras = outsideElementBoxes();
+  const reserve = HP && HP.gardenReservePx ? HP.gardenReservePx(contentH) : 0;
+  const gardenForFit = HP && HP.gardenExtra ? HP.gardenExtra(drawing, contentW, contentH, reserve) : null;
+  if (gardenForFit) extras.push(gardenForFit);
   if (!viewMode) {
     const m = EDIT_OUTSIDE_MARGIN;
     extras.push({ x: drawing.x - drawing.w * m, y: drawing.y - drawing.h * m, w: drawing.w * (1 + 2 * m), h: drawing.h * (1 + 2 * m) });
@@ -1704,6 +1782,10 @@ function fitFloorPlan() {
   };
   floorDrawingRect = drawing;
   if (viewMode) keepOutsideElementsVisible();
+  const garden = HP && HP.gardenBoxFromFit
+    ? HP.gardenBoxFromFit(drawing, scale, offsetX, contentW, reserve)
+    : gardenForFit;
+  renderGardenZone(garden);
 }
 
 /** Cajas de los elementos colocados fuera del dibujo (en px de la imagen). */

@@ -216,7 +216,7 @@ test("icons: Xavi's elements get specific icons in one style", () => {
   assert.equal(r("cover", "script.abrir_cerrar_puerta_exterior", "Puerta exterior"), "puerta_exterior");
   assert.equal(r("custom", "scene.dia", "Día"), "modo_dia");
   assert.equal(r("custom", "scene.noche", "Noche"), "modo_noche");
-  assert.equal(r("climate", "climate.152832118008732_climate", "Clima"), "aerotermia");
+  assert.equal(r("climate", "climate.152832118008732_climate", "Clima"), "clima");
   assert.equal(r("button", "switch.depuradora", "Depuradora"), "depuradora");
   assert.equal(r("light", "switch.luz_entrada", "Luz Entrada"), "luz");
   assert.equal(r("light", "light.luz_patio", "Luz Patio"), "luz");
@@ -238,7 +238,7 @@ test("icons: Xavi's elements get specific icons in one style", () => {
 
 test("icons follow the state: blinds by position, light rays, garage open/closed", () => {
   const { Icons } = load();
-  const blind = (pos) => (Icons.svg("persiana", { pos }).match(/M6 /g) || []).length;
+  const blind = (pos) => (Icons.svg("persiana", { pos }).match(/M7 /g) || []).length;
   assert.equal(blind(0), 5);
   assert.equal(blind(100), 0);
   assert.ok(blind(50) > 0 && blind(50) < 5);
@@ -250,6 +250,44 @@ test("icons follow the state: blinds by position, light rays, garage open/closed
   assert.equal(cls("off"), "off");
   assert.equal(cls("unavailable"), "unavailable");
   assert.equal(cls(null), "");
+});
+
+test("autoKey distinguishes climate, valves, double blinds and charger; shape is saved", () => {
+  const { Icons } = load();
+  const modes = (list) => ({ state: "heat", attributes: { hvac_modes: list } });
+  assert.equal(Icons.autoKey({ type: "climate", entity_id: "climate.aire_abajo", label: "Aire abajo" }, modes(["cool", "heat", "fan_only"])), "bomba_aire");
+  assert.equal(Icons.autoKey({ type: "climate", entity_id: "climate.suelo_radiante", label: "Suelo radiante" }, modes(["heat", "off"])), "suelo_radiante");
+  assert.equal(Icons.autoKey({ type: "climate", entity_id: "climate.suelo_salon", label: "Suelo salón" }, modes(["heat", "off"])), "suelo_radiante");
+  assert.equal(Icons.autoKey({ type: "climate", entity_id: "climate.aero", label: "Aerotermia" }, modes(["heat"])), "aerotermia");
+  assert.equal(Icons.autoKey({ type: "climate", entity_id: "climate.x", label: "Clima" }, { state: "off", attributes: {} }), "clima");
+  const sisters = {
+    "valve.valvula_agua_2_valvula_ducha": { state: "open" },
+    "valve.valvula_agua_2_valvula_manguera": { state: "open" },
+  };
+  assert.equal(Icons.autoKey({ type: "custom", entity_id: "valve.valvula_agua_2_valvula_ducha", label: "Válvula ducha" }, { state: "open" }, sisters), "valvula_2_vias");
+  assert.equal(Icons.autoKey({ type: "custom", entity_id: "valve.riego", label: "Válvula riego" }, { state: "open" }, {}), "valvula");
+  assert.equal(Icons.autoKey({ type: "cover", entity_id: "cover.persiana_doble_salon", label: "Persiana doble salón" }, { state: "open", attributes: { device_class: "blind" } }), "persiana_doble");
+  assert.equal(Icons.autoKey({ type: "sensor", entity_id: "sensor.wallbox_power", label: "Cargador", device_class: "power" }, { state: "0", attributes: { device_class: "power" } }), "cargador");
+  assert.equal(Icons.shape({ icon_shape: "square" }), "square");
+  assert.equal(Icons.shape({}), "round");
+  assert.equal(Icons.shape({ icon_shape: "hexagon" }), "round");
+  assert.ok(Icons.keys.includes("persiana_doble"));
+  assert.ok(Icons.keys.includes("bomba_aire"));
+  assert.ok(Icons.keys.includes("suelo_radiante"));
+  assert.ok(Icons.keys.includes("valvula"));
+  assert.ok(Icons.keys.includes("valvula_2_vias"));
+  assert.notEqual(Icons.svg("bomba_aire", { mode: "cool" }), Icons.svg("bomba_aire", { mode: "heat" }));
+  assert.notEqual(Icons.svg("aerotermia", {}), Icons.svg("bomba_aire", {}));
+  assert.notEqual(Icons.svg("persiana_doble", { pos: 40 }), Icons.svg("persiana", { pos: 40 }));
+});
+
+test("app.js wires icon_shape into the form, the badge and element_icons", () => {
+  const appJs = fs.readFileSync(path.join(ROOT, "static", "js", "app.js"), "utf8");
+  assert.match(appJs, /icon_shape/);
+  assert.match(appJs, /applyElementBadge/);
+  assert.match(appJs, /icon-shape-/);
+  assert.match(appJs, /propIconShape/);
+  assert.match(appJs, /forElement\(el, .+, entityStates\)/);
 });
 
 test("app.js renders element icons from element_icons.js and opens appliances on tap", () => {

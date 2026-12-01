@@ -1417,7 +1417,11 @@ def test_ingress_non_admin_can_read_energy_but_not_control_or_stream(ingress_mem
     flow = ingress_member.get("/api/energy/flow")
     assert flow.status_code == 200
     assert "directions" in flow.get_json()
+    assert ingress_member.get("/api/energy/options").status_code == 200
+    tariffs = ingress_member.get("/api/energy/tariffs")
+    assert tariffs.status_code == 200
     assert ingress_member.get("/energia").status_code == 200
+    assert ingress_member.put("/api/energy/options", json={"tariff_tax_factor": 1.1}).status_code == 403
     assert ingress_member.get("/api/ha/stream").status_code == 403
     with patch("server.requests.post") as mock_post:
         denied = ingress_member.post(
@@ -2046,3 +2050,23 @@ def test_old_appliance_positions_are_dropped_on_next_save(client):
     _new_floor(client)
     assert "appliance_positions" not in srv.load_config()
     assert "appliance_positions" not in client.get("/api/backup").get_json()
+
+
+
+def test_icon_shape_round_or_square(client):
+    floor = _new_floor(client)
+    r = _add_element(client, floor["id"], x=10, y=10, type="light", label="Luz", icon_shape="square")
+    assert r.status_code in (200, 201)
+    got = r.get_json()
+    assert got["icon_shape"] == "square"
+    # Valor desconocido o ausente: redondo (compatible hacia atrás)
+    r = _add_element(client, floor["id"], x=20, y=20, type="light", label="Otra", icon_shape="hexagon")
+    assert r.status_code in (200, 201)
+    assert r.get_json()["icon_shape"] == "round"
+    el = _add_element(client, floor["id"], x=30, y=30, type="cover", label="Persiana").get_json()
+    assert "icon_shape" not in el or el.get("icon_shape") in (None, "round")
+    r = _put_element(client, floor["id"], el["id"], icon_shape="square")
+    assert r.status_code == 200
+    assert r.get_json()["icon_shape"] == "square"
+    r = _put_element(client, floor["id"], el["id"], icon_shape="nope")
+    assert r.get_json()["icon_shape"] == "round"

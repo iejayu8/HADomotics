@@ -1,6 +1,6 @@
 HADomotics is a project structured into multiple components, including a backend module, a custom Lovelace card, and a test suite. This repository contains the source code, configuration files, and development assets for the project.
 
-Latest addon version: 3.8.0
+Latest addon version: 3.9.0
 
 **Access**
 
@@ -14,7 +14,7 @@ Service calls through the add-on are limited to floor-plan controls (toggle, cov
 
 **Dispositivos and Energía**
 
-Version 3.4.0 is one add-on. The bottom buttons **Dispositivos** and **Energía** switch the two sub-apps. Dispositivos is the floor plan (view mode, edit mode, bulk colours, cover position, floor swipe). The floor switcher and the Edit button stay in that sub-app. Energía is the car-charging, solar/inverter and battery panel, plus a live power-flow view (solar strings, inverter, battery, grid, house and car).
+Version 3.4.0 is one add-on. The bottom buttons **Dispositivos** and **Energía** switch the two sub-apps. Dispositivos is the floor plan (view mode, edit mode, bulk colours, cover position, floor swipe). The strip under the drawing is a garden zone for elements placed outside the plan; the floor switcher and the Edit button float over it as an overlay. Existing positions are kept. Energía is the car-charging, solar/inverter and battery panel, plus a live power-flow view (solar strings, inverter, battery, grid, house and car).
 
 Updating from 3.3.0 keeps the same slug, so the installed add-on updates in place and existing floor plans in the add-on data directory are kept. Take a backup before you update. Since 3.4.2 Energía controls start in live mode and are sent to Home Assistant. Test mode (dry-run) is on only when you tick «Modo prueba» in Energía → ⚙ Ajustes and press Guardar (`localStorage` key `hadomotics.energy.testmode` = `1`); the old `hadomotics.energy.dryrun` key is ignored and removed. Inside Home Assistant those controls run as the signed-in user. The draft add-on from `feature/carga-energia` is superseded by this release; uninstall it if it is still present. Host port 8099 stays closed.
 
@@ -64,9 +64,13 @@ Actions use real Home Assistant services, like the other controls: inside Home A
 
 Upgrading from 3.7.0: the three hard-coded appliances are gone and nothing is created automatically; add them again with the steps above. The old `appliance_positions` key is dropped on the next save.
 
-**Element icons (3.8.0)**
+**Element icons (3.9.0)**
 
-Plan elements use built-in inline SVG icons in one style (24 grid, 1.8 round stroke, off / on / unavailable states), chosen from the type, domain, device class and name: blind (slats follow the position), interior garage door, exterior door / gate, door, window, light, day mode, night mode, scene, heat pump / climate, temperature, humidity, energy, pool pump, switch, plug, sensor, motion, camera, alarm, siren, EV charger, fan, lock, speaker, indicator, generic and the three appliances. **Icono en el plano** in the element panel overrides the choice. The MDI icon field is still used by the Lovelace card.
+Every plan element uses the same badge as the appliances: a ring, a dark plate and a large inline SVG (24 grid, 1.8 round stroke), in **Redondo** or **Cuadrado** (rounded corners; default round). States: off, on, unavailable and alert. The catalogue adds a double blind, a 1-way valve, a 2-way valve, an air-source split (cool / heat / fan) and underfloor heating; aerothermia is only used when the name says so. Icons are still chosen from the type, domain, device class, name and climate modes; **Icono en el plano** and **Forma del icono** in the element panel override the choice. The MDI icon field is still used by the Lovelace card, not on the plan.
+
+**Energy flow (3.9.0)**
+
+The Flujo tab is a single responsive diagram: one production block with a panel per PV string, an inverter with its power only, a battery filled by SoC (remaining kWh in-image, time-to-min when discharging, time-to-full when charging — 100 % if the inverter has no max-SoC entity), grid and house glyphs with daily totals, and the car only when the charger reports a vehicle session. Glyphs stay centred in their plates and flow lines join the plate edges on desktop, tablet and phone (portrait and landscape). Battery capacity defaults to 8200 Wh (8.2 kWh) and is set in Energía settings or the add-on option `battery_capacity_wh` (0 = use the HA sensor). The Factura tab shows the 2.0TD breakdown (valley, flat and peak kWh and €), power term, uncapped surplus compensation, taxes (IVA + electricity tax, factor 1.2718) and a month-to-date estimate, plus a projection at the current month's pace. Past months are available from a selector. A five-level indicator (optimal from 75) rates how well solar and off-peak hours are used to cut the bill. Tariff prices, daily power, compensation, the tax factor and national holidays are set in Energía settings (admins only); otherwise Home Assistant sensors or the bill defaults are used.
 
 **Elements outside the floor plan**
 
