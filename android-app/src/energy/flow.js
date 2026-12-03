@@ -69,6 +69,80 @@
     return null;
   }
 
+  // Estados OCPP/Deye con vehículo en el cargador (igual que energy.AUX_VEHICLE_STATES).
+  const AUX_VEHICLE_STATES = new Set(["preparing", "charging", "suspendedev", "suspendedevse", "finishing", "faulted"]);
+  const DEFAULT_BATTERY_CAPACITY_WH = 8200.0;
+  const DEFAULT_CHARGE_SOC_MAX = 100.0;
+  const KNOWN_CAPACITY_WH = "sensor.battery_capacity_wh";
+  const KNOWN_CAPACITY_KWH = "sensor.inverter_battery_capacity";
+
+  function vehicleConnected(status, aux) {
+    if (status) {
+      const s = String(status).trim().toLowerCase().replace(/[ _]/g, "");
+      if (s === "available") return false;
+      return AUX_VEHICLE_STATES.has(s);
+    }
+    return aux !== null && aux !== undefined && aux > DEADBAND;
+  }
+
+  function positiveCapacity(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return n;
+  }
+
+  function sensorCapacityWh(states, m) {
+    const ents = ((m && m.flow) || {}).entities || {};
+    states = states || {};
+    const read = (eid, scale) => {
+      if (!eid) return null;
+      const raw = num(states[eid]);
+      if (raw === null || raw <= 0) return null;
+      return raw * scale;
+    };
+    for (const [key, scale] of [["battery_capacity_sensor_wh", 1.0], ["battery_capacity_sensor_kwh", 1000.0]]) {
+      const got = read(ents[key] || "", scale);
+      if (got) return got;
+    }
+    const wh = read(KNOWN_CAPACITY_WH, 1.0);
+    if (wh) return wh >= 100 ? wh : wh * 1000.0;
+    const k = read(KNOWN_CAPACITY_KWH, 1.0);
+    if (k) return k < 200 ? k * 1000.0 : k;
+    return null;
+  }
+
+  /** Igual que energy.resolve_battery_capacity: ajustes > opción > sensor > mapa > 8200 Wh. */
+  function resolveBatteryCapacity(states, m, ui, addon) {
+    const uiVal = positiveCapacity((ui || {}).battery_capacity_wh);
+    if (uiVal !== null && uiVal > 0) return [uiVal, "ui"];
+    const addonVal = positiveCapacity((addon || {}).battery_capacity_wh);
+    if (uiVal !== 0 && addonVal !== null && addonVal > 0) return [addonVal, "addon"];
+    const sens = sensorCapacityWh(states || {}, m);
+    if (sens) return [sens, "sensor"];
+    const mapped = Number(((m || {}).flow || {}).battery_capacity_wh || 0);
+    if (Number.isFinite(mapped) && mapped > 0) return [mapped, "map"];
+    return [DEFAULT_BATTERY_CAPACITY_WH, "default"];
+  }
+
+  function batteryEtaSeconds(soc, power, direction, capacity, socMin, socMax) {
+    if (soc === null || power === null || !capacity) return null;
+    if (Math.abs(power) < DEADBAND) return null;
+    let delta;
+    if (direction === "charge") {
+      const target = socMax === null ? DEFAULT_CHARGE_SOC_MAX : socMax;
+      if (soc >= target) return 0.0;
+      delta = target - soc;
+    } else if (direction === "discharge") {
+      if (socMin === null) return null;
+      if (soc <= socMin) return 0.0;
+      delta = soc - socMin;
+    } else {
+      return null;
+    }
+    return (delta / 100.0) * capacity / Math.abs(power) * 3600.0;
+  }
+
   function directions(solar, bat, grid, inv, aux, gridConnected) {
     const house = houseW(inv, aux);
     let g = "idle";
@@ -84,11 +158,12 @@
     };
   }
 
-  function buildFlow(states, energyMap) {
+  /** Port de energy.build_flow (3.9.1). opts.ui / opts.addon = ajustes de capacidad guardados. */
+  function buildFlow(states, energyMap, opts) {
     const flow = (energyMap && energyMap.flow) || {};
     const ents = flow.entities || {};
-    let capacity = Number(flow.battery_capacity_wh || 7600);
-    if (!Number.isFinite(capacity)) capacity = 7600;
+    const o = opts || {};
+    const [capacity, capacitySource] = resolveBatteryCapacity(states, energyMap, o.ui || {}, o.addon || {});
     const st = (k) => (ents[k] ? states[ents[k]] : undefined);
     const solar = powerW(st("pv_power"));
     const pv = [1, 2, 3].map((i) => ({ power_w: powerW(st(`pv${i}_power`)), voltage_v: num(st(`pv${i}_voltage`)), current_a: num(st(`pv${i}_current`)) }));
@@ -100,19 +175,27 @@
     const load = kwh(st("load_daily"));
     const imp = kwh(st("grid_import_daily"));
     const gc = bool(st("grid_connected"));
+    const dirs = directions(solar, bat, grid, inv, aux, gc);
+    const socMin = num(st("battery_soc_min"));
+    const socMax = num(st("battery_soc_max"));
+    const auxStatus = text(st("aux_status"));
     return {
       solar_w: solar, pv, solar_daily_kwh: kwh(st("pv_daily")),
-      battery_w: bat, battery_soc: soc, battery_state: text(st("battery_state")),
+      battery_w: bat, battery_soc: soc, battery_soc_min: socMin, battery_soc_max: socMax,
+      battery_eta_seconds: batteryEtaSeconds(soc, bat, dirs.battery, capacity, socMin, socMax),
+      battery_state: text(st("battery_state")),
       battery_voltage_v: num(st("battery_voltage")), battery_current_a: num(st("battery_current")), battery_temp_c: num(st("battery_temp")),
       battery_daily_charge_kwh: kwh(st("battery_charge_daily")), battery_daily_discharge_kwh: kwh(st("battery_discharge_daily")),
-      battery_remaining_wh: soc === null ? null : (Math.max(0, soc) / 100) * capacity, battery_capacity_wh: capacity,
+      battery_remaining_wh: soc === null ? null : (Math.max(0, soc) / 100) * capacity,
+      battery_capacity_wh: capacity, battery_capacity_source: capacitySource,
       grid_w: grid, grid_connected: gc, grid_daily_import_kwh: imp, grid_daily_export_kwh: kwh(st("grid_export_daily")),
       inverter_w: inv, inverter_v: num(st("inverter_voltage")), inverter_hz: num(st("inverter_frequency")),
       inverter_temp_c: num(st("inverter_temp")), inverter_dc_temp_c: num(st("inverter_dc_temp")),
       inverter_state: text(st("inverter_state")), inverter_program: text(st("inverter_program")), inverter_pattern: text(st("inverter_pattern")),
-      aux_w: aux, aux_connected: bool(st("aux_connected")), aux_daily_kwh: kwh(st("aux_daily")),
+      aux_w: aux, aux_connected: bool(st("aux_connected")), aux_status: auxStatus,
+      aux_vehicle_connected: vehicleConnected(auxStatus, aux), aux_daily_kwh: kwh(st("aux_daily")),
       house_w: houseW(inv, aux), load_daily_kwh: load, autarky_pct: autarky(load, imp),
-      directions: directions(solar, bat, grid, inv, aux, gc),
+      directions: dirs,
       colours: Object.assign({}, flow.colours || {}),
     };
   }
@@ -163,10 +246,22 @@
   }
 
   /** Mapa de Energía generado desde los ajustes de la app (qué entidad es red, solar, batería…). */
-  function buildEnergyMap(settings, states) {
-    const e = (settings && settings.energy) || {};
+  /** Claves de entidad que el Flujo sabe leer (mismas que energy_map.json del add-on). */
+  const MAP_KEYS = ["grid_power", "pv_power", "battery_power", "battery_soc", "battery_soc_min", "battery_soc_max",
+    "inverter_power", "aux_power", "aux_status", "load_daily", "grid_import_daily", "grid_export_daily", "pv_daily",
+    "grid_connected", "battery_state", "battery_voltage", "battery_current", "battery_temp",
+    "battery_charge_daily", "battery_discharge_daily", "aux_daily", "inverter_voltage", "inverter_frequency",
+    "inverter_temp", "inverter_dc_temp", "inverter_state", "inverter_program", "inverter_pattern",
+    "battery_capacity_sensor_wh", "battery_capacity_sensor_kwh"]
+    .concat([1, 2, 3].flatMap((i) => [`pv${i}_power`, `pv${i}_voltage`, `pv${i}_current`]));
+
+  /** Mapa de Energía desde los ajustes. opts.defaults rellena lo que el usuario no eligió
+   *  (modo demo: el inversor simulado). Sin capacidad elegida, la resuelve buildFlow. */
+  function buildEnergyMap(settings, states, opts) {
+    const e = Object.assign({}, (opts && opts.defaults) || {});
+    Object.entries((settings && settings.energy) || {}).forEach(([k, v]) => { if (v !== "" && v !== null && v !== undefined) e[k] = v; });
     const ents = {};
-    ["grid_power", "pv_power", "battery_power", "battery_soc", "inverter_power", "aux_power", "load_daily", "grid_import_daily", "grid_export_daily", "pv_daily"].forEach((k) => { if (e[k]) ents[k] = e[k]; });
+    MAP_KEYS.forEach((k) => { if (e[k] && typeof e[k] === "string") ents[k] = e[k]; });
     // Si no hay inversor, la «casa» es la suma de red + solar (+ batería): lo emulamos con un sensor virtual.
     if (!ents.inverter_power && (ents.grid_power || ents.pv_power)) ents.inverter_power = "sensor.hd_consumo_casa";
     const all = Object.values(states || {});
@@ -182,7 +277,10 @@
         { title: "Energía acumulada", items: energyItems },
       ].concat(switchItems.length ? [{ title: "Controles", items: switchItems }] : []),
     }];
-    return { version: 1, standalone: true, screens, flow: { entities: ents, battery_capacity_wh: Number(e.battery_capacity_wh) || 7600, colours: {} } };
+    const flow = { entities: ents, colours: {} };
+    const cap = Number(e.battery_capacity_wh);
+    if (Number.isFinite(cap) && cap > 0) flow.battery_capacity_wh = cap;
+    return { version: 1, standalone: true, screens, flow };
   }
 
   /** Sensor virtual «Casa»: red (+import) + solar - exportación + descarga de batería. */
@@ -195,7 +293,7 @@
     return { entity_id: "sensor.hd_consumo_casa", state: String(Math.round(v)), attributes: { friendly_name: "Casa (calculado)", unit_of_measurement: "W", device_class: "power" }, last_changed: new Date().toISOString(), last_updated: new Date().toISOString(), context: { id: "" } };
   }
 
-  const api = { buildFlow, mappedEntities, controls, validateControl, buildEnergyMap, virtualHouse, powerW, kwh };
+  const api = { MAP_KEYS, buildFlow, resolveBatteryCapacity, sensorCapacityWh, batteryEtaSeconds, vehicleConnected, mappedEntities, controls, validateControl, buildEnergyMap, virtualHouse, powerW, kwh };
   HDX.define("energyFlow", () => api);
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -8,7 +8,8 @@ Código de la app Android (Capacitor 6). Documentación completa en
 src/core      registro de módulos y almacenes (memoria, IndexedDB, seguro)
 src/tuya      firma, cliente Tuya Cloud, mapeo a entidades, casa demo y servidor simulado
 src/alarm     motor de alarma (réplica de la lógica Node-RED/Alarmo)
-src/energy    flujo de energía (port de hadomotics/energy.py)
+src/energy    flujo de energía y tarifas 2.0TD (port de hadomotics/energy.py y tariffs.py)
+              e inversor/histórico SIMULADOS del modo demo (demo-energy.js)
 src/backend   Hub (adaptador Tuya directo), API /api/* en el móvil y shim fetch/EventSource
 src/ui        pestaña Ajustes y asistente
 android/      proyecto Android: plugins nativos (Keystore, servicio de alarma, Pulsar)

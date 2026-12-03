@@ -11,6 +11,7 @@
   const mapper = HDX.tuyaMapper || require("../tuya/mapper.js");
   const alarmMod = HDX.alarmEngine || require("../alarm/engine.js");
   const energy = HDX.energyFlow || require("../energy/flow.js");
+  const demoEnergy = () => HDX.demoEnergy || require("../energy/demo-energy.js");
 
   const SPEC_CATS = new Set(["dj", "dd", "xdd", "fwd", "dc", "sgbj", "qccdz", "cz", "pc", "kg", "wk", "wkf", "cl", "zndb", "dlq"]);
   const SECURITY_CLASSES = new Set(["motion", "occupancy", "door", "window", "opening"]);
@@ -261,7 +262,13 @@
       }
       // Energía: sensor virtual «Casa» si no hay inversor (solo con Energía activa)
       if (mods.energia) {
-        const emap = energy.buildEnergyMap(this.settings, next);
+        // Modo demo: inversor SIMULADO (no existe ningún aparato real detrás).
+        if (this.demoEnergyActive()) {
+          const dmap = energy.buildEnergyMap(this.settings, next, { defaults: demoEnergy().DEMO_ENERGY_SETTINGS });
+          const auxW = energy.powerW(next[dmap.flow.entities.aux_power]);
+          demoEnergy().states(now, auxW).forEach((e) => { next[e.entity_id] = e; });
+        }
+        const emap = this.energyMap(next);
         if (emap.flow.entities.inverter_power === "sensor.hd_consumo_casa") { const v = energy.virtualHouse(next, emap); next[v.entity_id] = v; }
       }
       // conservar last_changed si el estado no cambió; emitir cambios
@@ -416,7 +423,18 @@
       };
     }
 
-    energyMap() { return energy.buildEnergyMap(this.settings, this.states); }
+    /** Mapa de Energía; en modo demo rellena lo no elegido con el inversor simulado. */
+    /** Inversor simulado: solo en modo demo y si no se eligió ningún sensor de potencia propio
+     *  (si eliges uno, manda tu mapa y «Casa» vuelve a calcularse como en la 0.1.x). */
+    demoEnergyActive() {
+      if (this.settings.mode !== "demo") return false;
+      const e = this.settings.energy || {};
+      return !["grid_power", "pv_power", "battery_power", "inverter_power"].some((k) => e[k]);
+    }
+    energyMap(states) {
+      const opts = this.demoEnergyActive() ? { defaults: demoEnergy().DEMO_ENERGY_SETTINGS } : undefined;
+      return energy.buildEnergyMap(this.settings, states || this.states, opts);
+    }
 
     status() {
       return {

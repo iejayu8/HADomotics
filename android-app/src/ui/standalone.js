@@ -149,10 +149,16 @@
       const pct = byDomain("sensor").filter((s) => (s.attributes || {}).device_class === "battery");
       const f = (k, label, list) => `<label class="hdx-field">${label}<select data-k="${k}">${options(list, e[k], "—")}</select></label>`;
       const sw = byDomain("switch");
-      return `<p>Elige qué sensor es cada cosa. Sin inversor, «Casa» se calcula como red + solar + batería.</p>
-      ${f("grid_power", "Red (W, + importación / − exportación)", power)}${f("pv_power", "Solar (W)", power)}${f("battery_power", "Batería (W, + descarga)", power)}${f("battery_soc", "Batería (%)", pct)}
-      ${f("aux_power", "Consumo destacado (W, p. ej. cargador VE)", power)}
-      ${f("grid_import_daily", "Importación diaria (kWh)", en)}${f("load_daily", "Consumo diario (kWh)", en)}
+      const anyNum = byDomain("sensor").concat(byDomain("number"));
+      const demoNote = settings && settings.mode === "demo" ? `<p><b>Modo demo:</b> lo que dejes en «—» lo rellena un inversor simulado (solar, batería, red y casa) para ver el Flujo y la Factura. No es un aparato real.</p>` : "";
+      return `<p>Elige qué sensor es cada cosa. Sin inversor, «Casa» se calcula como red + solar + batería. Todo esto es solo visualización: no añade controles del inversor ni del cargador.</p>${demoNote}
+      ${f("grid_power", "Red (W, + importación / − exportación)", power)}${f("pv_power", "Solar total (W)", power)}
+      ${f("pv1_power", "Solar PV1 (W, opcional)", power)}${f("pv2_power", "Solar PV2 (W, opcional)", power)}${f("pv3_power", "Solar PV3 (W, opcional)", power)}
+      ${f("inverter_power", "Salida del inversor (W, opcional)", power)}
+      ${f("battery_power", "Batería (W, + descarga)", power)}${f("battery_soc", "Batería (%)", pct)}${f("battery_soc_min", "SoC mínimo de la batería (%, opcional)", anyNum)}
+      ${f("aux_power", "Consumo destacado (W, p. ej. cargador VE)", power)}${f("aux_status", "Estado del cargador (opcional)", byDomain("sensor"))}
+      ${f("pv_daily", "Producción diaria (kWh)", en)}${f("grid_import_daily", "Importación diaria (kWh)", en)}${f("grid_export_daily", "Exportación diaria (kWh)", en)}${f("load_daily", "Consumo diario (kWh)", en)}
+      <p>La capacidad de la batería y la tarifa se ajustan en Energía → Ajustes. La Factura necesita histórico horario de compra y vertido: con Tuya no lo hay y no se muestra.</p>
       <h3>Controles en Energía</h3><div class="hdx-sensors">${sw.map((s) => `<label class="hdx-chip ${(e.controls || []).includes(s.entity_id) ? "on" : ""}"><input type="checkbox" data-ctl="${esc(s.entity_id)}" ${(e.controls || []).includes(s.entity_id) ? "checked" : ""}>${esc(fname(s))}</label>`).join(" ")}</div>
       <h3>Cuota de Tuya</h3><div class="hdx-row">Llamadas al mes <input type="number" id="hdxBudget" min="1000" value="${esc(settings.poll.budget_month)}"> · sondeo mínimo <input type="number" id="hdxPollMin" min="15" value="${esc(settings.poll.foreground_s)}"> s</div>
       <p>La edición gratuita (Trial) de Tuya IoT Core da unas 26.000 llamadas al mes; la app reparte el sondeo para no pasarse (deja un 20 % para órdenes).</p>

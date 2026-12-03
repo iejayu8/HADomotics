@@ -13,7 +13,8 @@ const www = join(app, "www");
 export const MODULES = [
   "core/umd.js", "core/store.js",
   "tuya/sign.js", "tuya/cloud.js", "tuya/mapper.js", "tuya/demo-home.js", "tuya/mock-server.js",
-  "alarm/engine.js", "energy/flow.js",
+  "alarm/engine.js", "energy/flow.js", "energy/tariffs.js", "energy/demo-energy.js",
+  "data/appliance_types.js",
   "backend/hub.js", "backend/api.js", "backend/shim.js",
 ];
 
@@ -22,6 +23,12 @@ mkdirSync(www, { recursive: true });
 cpSync(addonStatic, join(www, "static"), { recursive: true });
 cpSync(join(app, "src"), join(www, "standalone"), { recursive: true });
 cpSync(join(app, "assets"), join(www, "standalone/assets"), { recursive: true });
+// Tipos de electrodoméstico del add-on (appliance_types.json) como módulo HDX para el backend local.
+const applianceTypes = JSON.parse(readFileSync(resolve(app, "../hadomotics/appliance_types.json"), "utf8"));
+mkdirSync(join(www, "standalone/data"), { recursive: true });
+writeFileSync(join(www, "standalone/data/appliance_types.js"),
+  "/* Generado por build-web.mjs desde hadomotics/appliance_types.json. */\n" +
+  "(function (root) { var t = " + JSON.stringify(applianceTypes) + "; root.HDX.define(\"applianceTypes\", function () { return t; }); })(globalThis);\n");
 
 let html = readFileSync(join(addonStatic, "index.html"), "utf8");
 const googleIcons = '<link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />';

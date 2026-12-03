@@ -8,6 +8,10 @@
   const HDX = root.HDX;
   const alarmMod = HDX.alarmEngine || require("../alarm/engine.js");
   const energy = HDX.energyFlow || require("../energy/flow.js");
+  const tariffs = HDX.tariffs || require("../energy/tariffs.js");
+  const demoEnergy = () => HDX.demoEnergy || require("../energy/demo-energy.js");
+  // Tipos de electrodoméstico: el mismo appliance_types.json del add-on (build-web lo empaqueta).
+  const applianceTypes = () => HDX.applianceTypes || require("../../../hadomotics/appliance_types.json");
 
   const EXT_MAP = { ".png": ".png", ".jpg": ".jpg", ".jpeg": ".jpg", ".gif": ".gif", ".webp": ".webp", ".svg": ".svg" };
   const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -15,7 +19,26 @@
   const POS_MIN = -1, POS_MAX = 2;
   const ARM_BITS = { alarm_arm_home: 1, alarm_arm_away: 2, alarm_arm_night: 4, alarm_arm_vacation: 32, alarm_arm_custom_bypass: 16 };
   const DEFAULT_FLOORS = [{ id: "planta_baja", name: "Planta baja", order: 0, image: null, elements: [] }];
-  const UPDATABLE = ["type", "label", "entity_id", "icon", "x", "y", "width", "height", "color_on", "color_off", "tap_action", "rotation", "state_position", "position", "service", "service_data"];
+  const UPDATABLE = ["type", "label", "entity_id", "icon", "x", "y", "width", "height", "color_on", "color_off", "tap_action", "rotation", "state_position", "position", "service", "service_data", "svg_icon", "icon_shape"];
+  const ENTITY_RE = /^[a-z_]+\.[a-z0-9_]+$/;
+  const TUYA_NO_HISTORY = "La Factura necesita el histórico horario de compra y vertido a la red. Con Tuya no hay ese histórico, así que no se muestra para no inventar datos.";
+
+  /** round (por defecto) o square, como sanitize_icon_shape del add-on. */
+  function sanitizeIconShape(v) { const s = String(v || "").trim().toLowerCase(); return s === "square" ? "square" : "round"; }
+  function applianceKinds() { return (applianceTypes() || {}).kinds || {}; }
+  /** {rol: entity_id} válido para ese tipo (igual que appliances.sanitize_entities). */
+  function sanitizeApplianceEntities(kind, data) {
+    const spec = applianceKinds()[kind];
+    if (!spec || !data || typeof data !== "object" || Array.isArray(data)) return {};
+    const out = {};
+    Object.entries(spec.roles || {}).forEach(([role, rdef]) => {
+      let v = data[role];
+      if (typeof v !== "string") return;
+      v = v.trim();
+      if (ENTITY_RE.test(v) && v.split(".")[0] === rdef.domain) out[role] = v;
+    });
+    return out;
+  }
 
   function uuid() {
     const c = globalThis.crypto;
@@ -49,7 +72,7 @@
       el("switch.depuradora", "Depuradora", "button", "pool", 230, 590),
       el("switch.regleta_oficina_1", "Regleta", "button", "power", 900, 600),
       el("scene.escena_dia", "Escena día", "button", "wb_sunny", 360, 850, { outside: true, color_on: "#f59e0b" }),
-      el("scene.escena_noche", "Escena noche", "button", "nightlight", 520, 850, { outside: true, color_on: "#6366f1" }),
+      el("scene.escena_noche", "Escena noche", "button", "nightlight", 700, 850, { outside: true, color_on: "#6366f1" }),
     ] };
     const p1 = { id: "planta_1", name: "Planta 1", order: 1, image: assets.p1 ? "demo_planta_1.png" : null, elements: [
       el("switch.regleta_oficina_2", "Despacho", "button", "computer", 1180, 600),
@@ -75,7 +98,7 @@
           { id: "planta_1", name: "Pasillo arriba", night: false, sensors: ["binary_sensor.pir_pasillo_arriba"] },
         ],
       },
-      energy: { grid_power: "sensor.contador_general_phase_a_potencia", aux_power: "sensor.cargador_coche_potencia_de_carga", grid_import_daily: null, controls: ["switch.depuradora", "switch.regleta_oficina_1"] },
+      energy: { aux_power: "sensor.cargador_coche_potencia_de_carga", grid_import_daily: null, controls: ["switch.depuradora", "switch.regleta_oficina_1"] },
       evse: { enabled: true, floor_id: "planta_baja", power_entity: "sensor.cargador_coche_potencia_de_carga", state_entity: "sensor.cargador_coche_estado", threshold_w: 100, x: 0.66, y: 0.16, w: 0.27, h: 0.3, from_x: 0.63, from_y: 0.5 },
     });
     return true;
@@ -195,6 +218,9 @@
         color_on: d.color_on || "#4CAF50", color_off: d.color_off || "#9E9E9E", tap_action: d.tap_action || "toggle",
         state_position: d.state_position || "bottom",
       };
+      ["rotation", "position", "service", "service_data", "svg_icon", "outside"].forEach((k) => { if (k in d) el[k] = d[k]; });
+      if ("icon_shape" in d) el.icon_shape = sanitizeIconShape(d.icon_shape);
+      if (el.type in applianceKinds()) el.appliance_entities = sanitizeApplianceEntities(el.type, d.appliance_entities || {});
       (f.elements = f.elements || []).push(el);
       await saveConfig(c);
       return J(201, el);
@@ -206,7 +232,10 @@
       const el = (f.elements || []).find((e) => e.id === p.eid);
       if (!el) return J(404, { error: "Element not found" });
       const d = body || {};
-      UPDATABLE.forEach((k) => { if (k in d) el[k] = d[k]; });
+      UPDATABLE.forEach((k) => { if (k in d) el[k] = k === "icon_shape" ? sanitizeIconShape(d[k]) : d[k]; });
+      if (el.type in applianceKinds()) {
+        if ("appliance_entities" in d || "type" in d) el.appliance_entities = sanitizeApplianceEntities(el.type, ("appliance_entities" in d ? d.appliance_entities : el.appliance_entities) || {});
+      } else delete el.appliance_entities;
       if ("outside" in d) el.outside = !!d.outside;
       await saveConfig(c);
       return J(200, el);
@@ -253,6 +282,18 @@
       } catch (e) {
         return J(400, { error: String(e.message || e) });
       }
+    });
+    // Electrodomésticos: tipos y entidades del mismo aparato (aquí, el mismo dispositivo Tuya).
+    on("GET", "/api/appliances/types", async () => J(200, applianceTypes()));
+    on("GET", "/api/ha/device_entities", async ({ query: q }) => {
+      const eid = String((q && q.entity_id) || "");
+      if (!ENTITY_RE.test(eid)) return J(400, { error: "entity_id no válido" });
+      const main = hub.getState(eid);
+      const dev = main && main.attributes && main.attributes.tuya && main.attributes.tuya.device_id;
+      if (!dev) return J(200, { entity_id: eid, entities: [] });
+      const entities = hub.allStates().filter((s) => s.attributes && s.attributes.tuya && s.attributes.tuya.device_id === dev)
+        .map((s) => ({ entity_id: s.entity_id, translation_key: (s.attributes.tuya && s.attributes.tuya.code) || null, device_id: dev, platform: "tuya" }));
+      return J(200, { entity_id: eid, entities });
     });
     on("GET", "/api/config", async () => { const c = await loadConfig(); const o = Object.assign({}, c); delete o.floors; return J(200, o); });
 
@@ -403,7 +444,61 @@
       const wanted = new Set(energy.mappedEntities(hub.energyMap()));
       return J(200, { ha_ws: hub.connected, states: hub.allStates().filter((s) => wanted.has(s.entity_id)) });
     });
-    on("GET", "/api/energy/flow", async () => J(200, energy.buildFlow(hub.states, hub.energyMap())));
+    async function energyOptions() { return (await store.get("energy_options")) || {}; }
+    on("GET", "/api/energy/flow", async () => J(200, energy.buildFlow(hub.states, hub.energyMap(), { ui: await energyOptions() })));
+    async function optionsPayload() {
+      const m = hub.energyMap();
+      const ui = await energyOptions();
+      const [cap, source] = energy.resolveBatteryCapacity(hub.states, m, ui, null);
+      const keys = ["tariff_price_valle", "tariff_price_llano", "tariff_price_punta", "tariff_compensation", "tariff_power_eur_per_day", "tariff_tax_factor", "tariff_holidays", "tariff_good_friday"];
+      const uiTariff = {};
+      keys.forEach((k) => { if (k in ui) uiTariff[k] = ui[k]; });
+      return {
+        battery_capacity_wh: cap, battery_capacity_source: source,
+        ui_battery_capacity_wh: ui.battery_capacity_wh === undefined ? null : ui.battery_capacity_wh,
+        addon_battery_capacity_wh: null,
+        sensor_battery_capacity_wh: energy.sensorCapacityWh(hub.states, m),
+        default_battery_capacity_wh: 8200,
+        tariff: tariffs.resolveTariff(ui, hub.states, (m && m.tariff) || {}),
+        tariff_defaults: tariffs.defaultTariff(),
+        ui_tariff: uiTariff,
+      };
+    }
+    on("GET", "/api/energy/options", async () => J(200, await optionsPayload()));
+    on("PUT", "/api/energy/options", async ({ body }) => {
+      const d = body || {};
+      const cleaned = Object.assign({}, await energyOptions());
+      try {
+        if ("battery_capacity_wh" in d) {
+          const v = Number(d.battery_capacity_wh);
+          if (d.battery_capacity_wh === null || d.battery_capacity_wh === "" || !Number.isFinite(v)) throw new Error("battery_capacity_wh must be a number");
+          if (v < 0 || v > 200000) throw new Error("battery_capacity_wh out of range");
+          cleaned.battery_capacity_wh = v;
+        }
+        Object.entries(tariffs.sanitizeTariffOverrides(d)).forEach(([k, v]) => { if (v === null) delete cleaned[k]; else cleaned[k] = v; });
+      } catch (e) { return J(400, { ok: false, error: String(e.message || e) }); }
+      await store.set("energy_options", cleaned);
+      return J(200, Object.assign({ ok: true }, await optionsPayload()));
+    });
+    /** Factura 2.0TD. Demo: histórico SIMULADO. Tuya: no hay histórico horario de compra
+     *  y vertido, así que no hay factura (aviso, sin cifras inventadas). */
+    on("GET", "/api/energy/tariffs", async ({ query: q }) => {
+      const nowMs = hub.now();
+      const np = tariffs.parts(nowMs);
+      const year = parseInt((q && q.year) || "", 10) || np.year;
+      const month = parseInt((q && q.month) || "", 10) || np.month;
+      if (year < 2000 || year > 2100 || month < 1 || month > 12) return J(400, { ok: false, error: "Mes no válido" });
+      if (hub.settings.mode !== "demo") return J(200, { ok: false, unavailable: true, error: TUYA_NO_HISTORY });
+      const hours = demoEnergy().history(nowMs);
+      const m = hub.energyMap();
+      const report = tariffs.summarizeMonth(hours, year, month, tariffs.resolveTariff(await energyOptions(), hub.states, (m && m.tariff) || {}), nowMs);
+      report.ok = true;
+      report.demo = true;
+      report.note = ((report.note ? report.note + " " : "") + "Modo demo: histórico simulado, no son datos reales.").trim();
+      report.months = tariffs.availableMonths(hours, nowMs);
+      report.cache = { source: "demo", hours: hours.length };
+      return J(200, report);
+    });
     on("POST", "/api/energy/control", async ({ body }) => {
       const d = body || {};
       let r;
