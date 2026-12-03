@@ -1417,7 +1417,11 @@ def test_ingress_non_admin_can_read_energy_but_not_control_or_stream(ingress_mem
     flow = ingress_member.get("/api/energy/flow")
     assert flow.status_code == 200
     assert "directions" in flow.get_json()
+    assert ingress_member.get("/api/energy/options").status_code == 200
+    tariffs = ingress_member.get("/api/energy/tariffs")
+    assert tariffs.status_code == 200
     assert ingress_member.get("/energia").status_code == 200
+    assert ingress_member.put("/api/energy/options", json={"tariff_tax_factor": 1.1}).status_code == 403
     assert ingress_member.get("/api/ha/stream").status_code == 403
     with patch("server.requests.post") as mock_post:
         denied = ingress_member.post(
@@ -1872,3 +1876,197 @@ def _assert_invoke_blocked(srv):
     assert srv._security_invoke("homeassistant", "restart", {})[0] == 403
     assert srv._security_invoke("input_boolean", "toggle", {"entity_id": "input_boolean.x"})[0] == 403
     assert srv._security_invoke("lock", "unlock", {"entity_id": "lock.x"})[0] == 403
+
+
+# ---------------------------------------------------------------------------
+# 3.8.0 — electrodomésticos como elementos normales
+# ---------------------------------------------------------------------------
+
+FRIDGE_ROLES = {
+    "temp_cooler": "sensor.cocina_nevera_temperatura_del_frigorifico",
+    "set_cooler": "number.cocina_nevera_temperatura_del_frigorifico",
+    "set_freezer": "number.cocina_nevera_temperatura_del_congelador",
+    "power_cool": "switch.cocina_nevera_power_cool",
+}
+
+
+def _new_floor(c):
+    return c.post("/api/floors", data=json.dumps({"name": "PB"}), content_type="application/json").get_json()
+
+
+def _add_element(c, floor_id, **body):
+    return c.post(f"/api/floors/{floor_id}/elements", data=json.dumps(body), content_type="application/json")
+
+
+def _put_element(c, floor_id, el_id, **body):
+    return c.put(f"/api/floors/{floor_id}/elements/{el_id}", data=json.dumps(body), content_type="application/json")
+
+
+def test_no_appliance_is_predefined(client):
+    import server as srv
+
+    cfg = srv.load_config()
+    assert not any(e.get("type") in ("fridge", "dishwasher", "vacuum") for f in cfg["floors"] for e in f.get("elements", []))
+    assert client.get("/api/appliances/map").status_code == 404
+    assert client.put("/api/appliances/positions", data="{}", content_type="application/json").status_code in (404, 405)
+
+
+def test_appliance_types_are_an_ingress_read(ingress_member):
+    r = ingress_member.get("/api/appliances/types")
+    assert r.status_code == 200
+    assert set(r.get_json()["kinds"]) == {"fridge", "dishwasher", "vacuum"}
+
+
+def test_appliance_is_added_like_any_element_and_roles_are_sanitized(client):
+    floor = _new_floor(client)
+    el = _add_element(client, floor["id"], x=100, y=100, type="button", label="New Element").get_json()
+    r = _put_element(client, floor["id"], el["id"], type="fridge", label="Nevera",
+                     entity_id="sensor.cocina_nevera_temperatura_del_frigorifico", width=48, height=48,
+                     svg_icon="auto",
+                     appliance_entities={**FRIDGE_ROLES, "set_freezer": "select.no_es_un_number",
+                                         "inventado": "switch.x", "power_freeze": "rm -rf /"})
+    assert r.status_code == 200
+    got = r.get_json()
+    assert got["type"] == "fridge" and got["svg_icon"] == "auto"
+    # Rol con dominio equivocado, rol inventado y basura: fuera.
+    assert got["appliance_entities"] == {k: v for k, v in FRIDGE_ROLES.items() if k != "set_freezer"}
+    # Cambiar a otro tipo normal borra los roles.
+    r = _put_element(client, floor["id"], el["id"], type="button")
+    assert "appliance_entities" not in r.get_json()
+
+
+def test_duplicate_keeps_appliance_roles_and_icon(client):
+    floor = _new_floor(client)
+    r = _add_element(client, floor["id"], x=1, y=2, type="vacuum", entity_id="vacuum.robot", svg_icon="robot",
+                     rotation=0, appliance_entities={"vacuum": "vacuum.robot", "battery": "sensor.robot_bateria"})
+    got = r.get_json()
+    assert r.status_code == 201
+    assert got["appliance_entities"] == {"vacuum": "vacuum.robot", "battery": "sensor.robot_bateria"}
+    assert got["svg_icon"] == "robot"
+
+
+def test_proxy_scope_follows_configured_appliance_elements(client):
+    import server as srv
+    from unittest.mock import patch, MagicMock
+
+    tokens = _Tokens(supervisor="supervisor-secret")
+    ok = MagicMock(status_code=200)
+    ok.json.return_value = []
+    num = {"entity_id": "number.cocina_nevera_temperatura_del_frigorifico", "value": 4}
+    try:
+        with patch("server.requests.post", return_value=ok) as mock_post:
+            # Sin ningún electrodoméstico colocado: bloqueado.
+            assert _service_post(client, "number", "set_value", num).status_code == 403
+            floor = _new_floor(client)
+            el = _add_element(client, floor["id"], x=1, y=1).get_json()
+            _put_element(client, floor["id"], el["id"], type="fridge",
+                         entity_id="sensor.cocina_nevera_temperatura_del_frigorifico", appliance_entities=FRIDGE_ROLES)
+            assert _service_post(client, "number", "set_value", num).status_code == 200
+            # Otros number/select siguen bloqueados.
+            assert _service_post(client, "number", "set_value", {"entity_id": "number.otro", "value": 1}).status_code == 403
+            assert mock_post.call_count == 1
+            # Al borrar el elemento se cierra otra vez.
+            client.delete(f"/api/floors/{floor['id']}/elements/{el['id']}")
+            assert _service_post(client, "number", "set_value", num).status_code == 403
+        assert mock_post.call_count == 1
+    finally:
+        tokens.close()
+
+
+def test_charger_limit_and_siren_stay_blocked_even_if_assigned_to_an_appliance(client):
+    from unittest.mock import patch
+
+    floor = _new_floor(client)
+    el = _add_element(client, floor["id"], x=1, y=1).get_json()
+    _put_element(client, floor["id"], el["id"], type="fridge", entity_id="number.evse_charging_power_limit",
+                 appliance_entities={"set_cooler": "number.evse_charging_power_limit"})
+    el2 = _add_element(client, floor["id"], x=2, y=2).get_json()
+    tone = "select.heiman_warningdevice_ef_3_0_tono_de_sirena_predeterminado"
+    _put_element(client, floor["id"], el2["id"], type="dishwasher", entity_id=tone,
+                 appliance_entities={"selected_program": tone, "active_program": tone})
+    with patch("server.requests.post") as mock_post:
+        evse = _service_post(client, "number", "set_value", {"entity_id": "number.evse_charging_power_limit", "value": 1})
+        siren = _service_post(client, "select", "select_option", {"entity_id": tone, "option": "x"})
+    assert evse.status_code == 403 and siren.status_code == 403
+    mock_post.assert_not_called()
+
+
+def test_appliance_services_go_through_the_proxy(client):
+    from unittest.mock import patch, MagicMock
+
+    tokens = _Tokens(supervisor="supervisor-secret")
+    ok = MagicMock(status_code=200)
+    ok.json.return_value = []
+    try:
+        with patch("server.requests.post", return_value=ok) as mock_post:
+            calls = [
+                ("vacuum", "start", {"entity_id": "vacuum.qrevo_edge_2_pro"}),
+                ("vacuum", "locate", {"entity_id": "vacuum.qrevo_edge_2_pro"}),
+                ("vacuum", "set_fan_speed", {"entity_id": "vacuum.qrevo_edge_2_pro", "fan_speed": "turbo"}),
+                ("button", "press", {"entity_id": "button.cocina_lavavajillas_detener_programa"}),
+            ]
+            for d, s, data in calls:
+                assert _service_post(client, d, s, data).status_code == 200, (d, s)
+            blocked = _service_post(client, "vacuum", "send_command", {"entity_id": "vacuum.qrevo_edge_2_pro"})
+        assert blocked.status_code == 403
+        assert mock_post.call_count == len(calls)
+    finally:
+        tokens.close()
+
+
+def test_device_entities_lookup_is_admin_only(ingress_member):
+    assert ingress_member.get("/api/ha/device_entities?entity_id=vacuum.robot").status_code == 403
+
+
+def test_device_entities_lookup_is_read_only(client):
+    import server as srv
+    from unittest.mock import patch
+
+    regs = (
+        [{"entity_id": "vacuum.robot", "device_id": "d1", "translation_key": "roborock", "platform": "roborock"},
+         {"entity_id": "sensor.robot_bateria", "device_id": "d1", "translation_key": None, "platform": "roborock"},
+         {"entity_id": "sensor.robot_dock_error", "device_id": "d2", "translation_key": "dock_error", "platform": "roborock"},
+         {"entity_id": "sensor.otro", "device_id": "d3", "translation_key": None, "platform": "x"},
+         {"entity_id": "switch.robot_off", "device_id": "d1", "translation_key": None, "disabled_by": "integration"}],
+        [{"id": "d1", "name": "Robot", "config_entries": ["e1"]},
+         {"id": "d2", "name": "Robot Dock", "config_entries": ["e1"]},
+         {"id": "d3", "name": "Robot", "config_entries": ["e9"]}],
+    )
+    with patch.object(srv, "_fetch_ha_registries", return_value=regs), patch("server.requests.post") as mock_post:
+        r = client.get("/api/ha/device_entities?entity_id=vacuum.robot")
+        bad = client.get("/api/ha/device_entities?entity_id=../x")
+    assert r.status_code == 200 and bad.status_code == 400
+    assert [e["entity_id"] for e in r.get_json()["entities"]] == ["vacuum.robot", "sensor.robot_bateria", "sensor.robot_dock_error"]
+    mock_post.assert_not_called()
+
+
+def test_old_appliance_positions_are_dropped_on_next_save(client):
+    import server as srv
+
+    cfg = srv.load_config()
+    cfg["appliance_positions"] = {"roborock": {"floor": "planta_baja", "x": 0.5, "y": 0.7}}
+    with open(srv.CONFIG_FILE, "w") as f:
+        json.dump(cfg, f)
+    _new_floor(client)
+    assert "appliance_positions" not in srv.load_config()
+    assert "appliance_positions" not in client.get("/api/backup").get_json()
+
+
+
+def test_icon_shape_round_or_square(client):
+    floor = _new_floor(client)
+    r = _add_element(client, floor["id"], x=10, y=10, type="light", label="Luz", icon_shape="square")
+    assert r.status_code in (200, 201)
+    got = r.get_json()
+    assert got["icon_shape"] == "square"
+    # Valor desconocido o ausente: redondo (compatible hacia atrás)
+    r = _add_element(client, floor["id"], x=20, y=20, type="light", label="Otra", icon_shape="hexagon")
+    assert r.status_code in (200, 201)
+    assert r.get_json()["icon_shape"] == "round"
+    el = _add_element(client, floor["id"], x=30, y=30, type="cover", label="Persiana").get_json()
+    assert "icon_shape" not in el or el.get("icon_shape") in (None, "round")
+    r = _put_element(client, floor["id"], el["id"], icon_shape="square")
+    assert r.status_code == 200
+    assert r.get_json()["icon_shape"] == "square"
+    r = _put_element(client, floor["id"], el["id"], icon_shape="nope")
+    assert r.get_json()["icon_shape"] == "round"

@@ -131,6 +131,10 @@ function updateActionFields() {
   const svcGroup = $("serviceGroup");
   const dataGroup = $("serviceDataGroup");
 
+  if (HA_APPL() && HA_APPL().isAppliance($("propType").value)) {
+    [posGroup, svcGroup, dataGroup].forEach((g) => { if (g) g.style.display = "none"; });
+    return;
+  }
   if (posGroup) posGroup.style.display = (action === "set_position") ? "block" : "none";
   if (svcGroup) svcGroup.style.display = (action === "call-service") ? "block" : "none";
   if (dataGroup) dataGroup.style.display = (action === "call-service") ? "block" : "none";
@@ -143,6 +147,9 @@ function openElementProps(el) {
   $("propType").value = el.type || "button";
   $("propEntityId").value = el.entity_id || "";
   $("propIcon").value = el.icon || "";
+  if ($("propSvgIcon")) $("propSvgIcon").value = el.svg_icon || "auto";
+  if ($("propIconShape")) $("propIconShape").value = (el.icon_shape === "square") ? "square" : "round";
+  applianceFormFor(el);
   $("propColorOn").value = el.color_on || "#4CAF50";
   $("propColorOff").value = el.color_off || "#9E9E9E";
   $("propTapAction").value = el.tap_action || "toggle";
@@ -160,6 +167,104 @@ function openElementProps(el) {
   $("propTapAction").onchange = updateActionFields;
 }
 
+// ---------------------------------------------------------------------------
+// Electrodomésticos en el formulario: entidad principal + entidades por rol
+// ---------------------------------------------------------------------------
+
+let formStates = null;
+/** Estados para las listas del formulario (en edición no hay sondeo en vivo). */
+async function statesForForm() {
+  const hass = embeddedHass();
+  if (hass && hass.states) return hass.states;
+  if (Object.keys(entityStates).length) return entityStates;
+  if (formStates) return formStates;
+  try {
+    const list = await apiFetch("/api/ha/states");
+    formStates = {};
+    list.forEach((s) => { formStates[s.entity_id] = s; });
+  } catch (err) {
+    formStates = {};
+  }
+  return formStates;
+}
+
+function fillEntityDatalist(id, statesMap, domain) {
+  let dl = document.getElementById(id);
+  if (!dl) {
+    dl = document.createElement("datalist");
+    dl.id = id;
+    document.body.appendChild(dl);
+  }
+  const ids = Object.keys(statesMap || {}).filter((e) => !domain || e.startsWith(`${domain}.`)).sort();
+  dl.innerHTML = ids.map((e) => `<option value="${escapeHtml(e)}"></option>`).join("");
+}
+
+/** Muestra u oculta el bloque de electrodoméstico según el tipo elegido. */
+function applianceFormFor(el) {
+  const group = $("applianceGroup");
+  if (!group) return;
+  const type = $("propType").value;
+  const HA = HA_APPL();
+  const k = HA ? HA.kind(type) : null;
+  group.style.display = k ? "block" : "none";
+  document.querySelectorAll(".non-appliance-only").forEach((g) => { g.style.display = k ? "none" : ""; });
+  if (!k) {
+    updateActionFields();
+    return;
+  }
+  ["positionGroup", "serviceGroup", "serviceDataGroup"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
+  $("applianceHint").textContent = k.main_hint || "";
+  const current = (el && el.type === type && el.appliance_entities) || {};
+  renderApplianceRoles(type, current);
+  statesForForm().then((sm) => {
+    fillEntityDatalist("entityOptions", sm, null);
+    for (const r of Object.values(k.roles || {})) fillEntityDatalist(`entityOptions-${r.domain}`, sm, r.domain);
+  });
+}
+
+function renderApplianceRoles(type, values) {
+  const HA = HA_APPL();
+  const k = HA ? HA.kind(type) : null;
+  const box = $("applianceRoles");
+  if (!k || !box) return;
+  box.innerHTML = Object.entries(k.roles || {}).map(([role, r]) => `
+    <label class="appl-role-row">
+      <span>${escapeHtml(r.label || role)}</span>
+      <input type="text" data-role="${escapeHtml(role)}" list="entityOptions-${escapeHtml(r.domain)}"
+             placeholder="${escapeHtml(r.domain)}.…" value="${escapeHtml(values[role] || "")}" />
+    </label>`).join("");
+}
+
+function readApplianceRoles() {
+  const out = {};
+  document.querySelectorAll("#applianceRoles input[data-role]").forEach((inp) => {
+    const v = inp.value.trim();
+    if (v) out[inp.dataset.role] = v;
+  });
+  return out;
+}
+
+async function detectApplianceEntities() {
+  const HA = HA_APPL();
+  const type = $("propType").value;
+  const main = $("propEntityId").value.trim();
+  if (!HA || !HA.isAppliance(type)) return;
+  if (!main) {
+    toast("Elige primero la entidad principal del aparato", "warn");
+    return;
+  }
+  try {
+    await statesForForm();
+    const res = await HA.discover(type, main);
+    const merged = Object.assign(readApplianceRoles(), res.roles);
+    renderApplianceRoles(type, merged);
+    const n = Object.keys(res.roles).length;
+    toast(n ? `${n} entidades encontradas en el mismo dispositivo` : "No se encontraron entidades del aparato: asígnalas a mano", n ? "success" : "warn");
+  } catch (err) {
+    toast(`No se pudieron leer las entidades del dispositivo: ${err.message}`, "error");
+  }
+}
+
 function saveElementProps(e) {
   e.preventDefault();
   if (!currentElement || !currentFloor) return;
@@ -169,6 +274,8 @@ function saveElementProps(e) {
     type: $("propType").value,
     entity_id: $("propEntityId").value.trim(),
     icon: $("propIcon").value.trim(),
+    svg_icon: $("propSvgIcon") ? $("propSvgIcon").value : "auto",
+    icon_shape: $("propIconShape") ? $("propIconShape").value : "round",
     color_on: $("propColorOn").value,
     color_off: $("propColorOff").value,
     tap_action: $("propTapAction").value,
@@ -180,6 +287,8 @@ function saveElementProps(e) {
     service_data: $("propServiceData")?.value?.trim() || "",
     state_position: $("propStatePosition")?.value || "bottom",
   };
+
+  if (isApplianceEl(data)) data.appliance_entities = readApplianceRoles();
 
   apiFetch(`/api/floors/${currentFloor.id}/elements/${currentElement.id}`, {
     method: "PUT",
@@ -240,6 +349,70 @@ async function applyBulkColors(scope) {
 // ---------------------------------------------------------------------------
 // Floor list rendering
 // ---------------------------------------------------------------------------
+
+/** Icono SVG del elemento (element_icons.js), con su estado actual. */
+function elementIconSvg(el) {
+  const I = window.HADomoticsIcons;
+  if (!I) return "";
+  return I.forElement(el, el && el.entity_id ? entityStates[el.entity_id] : null, entityStates);
+}
+
+const HA_APPL = () => window.HADomoticsAppliances;
+function isApplianceEl(el) {
+  return !!(el && HA_APPL() && HA_APPL().isAppliance(el.type));
+}
+
+const APPLIANCE_BADGE = { fridge: "#7dd3fc", dishwasher: "#a78bfa", vacuum: "#34d399" };
+
+function iconShapeOf(el) {
+  const I = window.HADomoticsIcons;
+  if (I && typeof I.shape === "function") return I.shape(el) === "square" ? "square" : "round";
+  return el && el.icon_shape === "square" ? "square" : "round";
+}
+
+function badgeSizeOf(el) {
+  const w = Number(el && el.width) || 48;
+  const h = Number(el && el.height) || 48;
+  const side = Math.min(w, h);
+  if (side >= 40) return Math.round(Math.min(64, Math.max(40, side)));
+  return 44;
+}
+
+function badgeColorOf(el) {
+  if (isApplianceEl(el)) return APPLIANCE_BADGE[el.type] || "#38bdf8";
+  const classes = elementStateClasses(el);
+  const on = classes.includes("el-on") || classes.includes("running");
+  return on ? (el.color_on || "#4CAF50") : (el.color_off || "#9E9E9E");
+}
+
+/** Aro, fondo y contraste del icono unificado (redondo o cuadrado). */
+function applyElementBadge(div, el) {
+  if (!div || !el) return;
+  div.classList.remove("icon-shape-round", "icon-shape-square");
+  div.classList.add("icon-shape-" + iconShapeOf(el));
+  const color = badgeColorOf(el);
+  const classes = elementStateClasses(el);
+  const filled = (!isApplianceEl(el) && classes.includes("el-on")) || classes.includes("running");
+  div.style.setProperty("--badge-color", color);
+  div.style.setProperty("--badge-size", badgeSizeOf(el) + "px");
+  div.style.background = "transparent";
+  div.style.setProperty("--el-fg", filled ? _iconColorFor(color) : color);
+  const iconEl = div.querySelector(".el-icon");
+  const rotation = parseFloat(el.rotation) || 0;
+  if (iconEl) iconEl.style.transform = rotation ? `rotate(${-rotation}deg)` : "";
+}
+
+
+/** Clases de estado del elemento: el-on / el-off / el-unavailable y, en
+ *  electrodomésticos, running / alert. */
+function elementStateClasses(el) {
+  const I = window.HADomoticsIcons;
+  const out = [];
+  const sc = I ? I.stateClass(el, el && el.entity_id ? entityStates[el.entity_id] : null) : "";
+  if (sc) out.push(`el-${sc}`);
+  if (isApplianceEl(el)) out.push(...HA_APPL().stateClasses(el));
+  return out;
+}
 
 function typeIcon(type) {
   const map = {
@@ -330,7 +503,7 @@ function renderElementList(elements) {
     li.dataset.id = el.id;
     if (currentElement && currentElement.id === el.id) li.classList.add("active");
     li.innerHTML = `
-      <span class="material-icons">${typeIcon(el.type)}</span>
+      <span class="el-list-icon">${elementIconSvg(el)}</span>
       <span>${escapeHtml(el.label || el.entity_id || "Unnamed")}</span>
       <span class="item-actions">
         <button class="icon-btn btn-delete-el" data-id="${el.id}" title="Delete">
@@ -401,6 +574,7 @@ function renderFloorCanvas(floor) {
 
 /** Returns a short display string for sensor / climate / cover state */
 function _getElementStateText(el) {
+  if (isApplianceEl(el)) return HA_APPL().badgeText(el);
   if ((el.type === "button" || el.type === "custom") && (!el.entity_id || !entityStates[el.entity_id])) {
     return _labelWithOnOff(el, null);
   }
@@ -448,6 +622,8 @@ function _labelWithOnOff(el, s) {
 
 function renderElements(elements) {
   const cc = $("canvasContainer");
+  // Los electrodomésticos leen su propio estado: dárselo antes de pintar.
+  if (window.HADomoticsAppliances) window.HADomoticsAppliances.update(entityStates);
   cc.querySelectorAll(".element-overlay").forEach((e) => e.remove());
 
   cc.classList.toggle("view-mode", viewMode);
@@ -458,8 +634,11 @@ function renderElements(elements) {
     const statePos = el.state_position || "bottom";
     
 
-    div.className = "element-overlay" + (viewMode ? " view-mode" : "") +
-      (statePos !== "none" ? ` state-pos-${statePos}` : "");
+    div.className = "element-overlay icon-badge" + (viewMode ? " view-mode" : "") +
+      (statePos !== "none" ? ` state-pos-${statePos}` : "") +
+      " icon-shape-" + iconShapeOf(el) +
+      (isApplianceEl(el) ? ` appliance-el appliance-${el.type}` : "");
+    elementStateClasses(el).forEach((c) => div.classList.add(c));
     div.dataset.id = el.id;
 
     const rotation = parseFloat(el.rotation) || 0;
@@ -474,7 +653,7 @@ function renderElements(elements) {
     div.style.top = `${pos.y}px`;
     div.style.width = `${el.width}px`;
     div.style.height = `${el.height}px`;
-    div.style.background = _getElementBackground(el);
+    div.style.background = "transparent";
     div.style.transform = `rotate(${rotation}deg)`;
     div.style.transformOrigin = "center center";
     div.style.position = "absolute";
@@ -484,11 +663,12 @@ function renderElements(elements) {
     }
 
     div.innerHTML = `
-      <span class="material-icons el-icon">${typeIcon(el.type)}</span>
+      <span class="el-icon">${elementIconSvg(el)}</span>
       <span class="el-label">${escapeHtml(el.label || "")}</span>
       ${stateText && statePos !== "none" ? `<span class="el-state">${escapeHtml(stateText)}</span>` : ""}
       ${!viewMode ? '<div class="resize-handle"></div>' : ""}
     `;
+    applyElementBadge(div, el);
 
     if (!viewMode) {
       // Eventos de puntero (ratón, dedo y lápiz). Con solo «mouse*», en pantallas
@@ -568,6 +748,29 @@ function renderDrawingOutline(crop) {
   cc.appendChild(o);
 }
 
+/** Franja bajo el dibujo (jardín) donde se colocan elementos fuera del plano.
+ *  No modifica las coordenadas guardadas de los elementos existentes. */
+function renderGardenZone(garden) {
+  const cc = $("canvasContainer");
+  if (!cc) return;
+  cc.querySelectorAll(":scope > .plan-garden-zone").forEach((e) => e.remove());
+  if (!garden || !(garden.h > 0) || !(garden.w > 0)) return;
+  const z = document.createElement("div");
+  z.className = "plan-garden-zone" + (viewMode ? " is-view" : " is-edit");
+  z.style.left = `${garden.x}px`;
+  z.style.top = `${garden.y}px`;
+  z.style.width = `${garden.w}px`;
+  z.style.height = `${garden.h}px`;
+  z.title = "Jardín: zona fuera del plano de la casa";
+  if (!viewMode) {
+    const lab = document.createElement("span");
+    lab.className = "plan-garden-label";
+    lab.textContent = "Jardín";
+    z.appendChild(lab);
+  }
+  cc.insertBefore(z, cc.firstChild);
+}
+
 /** Recorte de bordes blancos del plano actual (vista y edición: en edición
  *  se ve lo mismo que en vista, y alrededor queda fondo libre). */
 const CROP_LABEL_MARGIN = 18;
@@ -601,7 +804,18 @@ function renderPlanOverlay() {
 // View / Interact mode helpers
 // ---------------------------------------------------------------------------
 
+/** Color del icono legible sobre el fondo del elemento (claro → icono oscuro). */
+function _iconColorFor(bg) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(bg || "").trim());
+  if (!m) return "#ffffff";
+  const n = parseInt(m[1], 16);
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return L > 0.45 ? "#0f172a" : "#ffffff";
+}
+
 function _getElementBackground(el) {
+  if (isApplianceEl(el)) return "transparent";
   if (el.entity_id && entityStates[el.entity_id]) {
     const state = entityStates[el.entity_id].state;
     const isOn = ["on", "open", "home", "active", "heating", "cooling", "true"].includes(
@@ -613,6 +827,8 @@ function _getElementBackground(el) {
 }
 
 function updateElementStates() {
+  // Antes del guard: si los estados llegan antes que la planta, el panel ya los tiene.
+  if (window.HADomoticsAppliances) window.HADomoticsAppliances.update(entityStates);
   if (!currentFloor || !$("canvasContainer")) return;
   if (window.HADomoticsPlan) {
     window.HADomoticsPlan.update($("canvasContainer"), currentFloor, floors, entityStates);
@@ -621,7 +837,15 @@ function updateElementStates() {
     const overlay = $("canvasContainer").querySelector(`[data-id="${el.id}"]`);
     if (!overlay) return;
 
-    overlay.style.background = _getElementBackground(el);
+    overlay.style.background = "transparent";
+    overlay.classList.remove("el-on", "el-off", "el-unavailable", "running", "alert", "unavailable");
+    elementStateClasses(el).forEach((c) => overlay.classList.add(c));
+    const iconEl = overlay.querySelector(".el-icon");
+    if (iconEl) {
+      const svg = elementIconSvg(el);
+      if (iconEl.innerHTML !== svg) iconEl.innerHTML = svg;
+    }
+    applyElementBadge(overlay, el);
 
     // Update live state text
     const statePos = el.state_position || "bottom";
@@ -761,6 +985,11 @@ function showQuickPositionModal(el) {
 // Handle tap in View Mode
 // ---------------------------------------------------------------------------
 async function handleElementTap(el, overlayEl) {
+  // Electrodomésticos: su ventana de estado y acciones.
+  if (isApplianceEl(el)) {
+    HA_APPL().open(el);
+    return;
+  }
   const action = el.tap_action || "toggle";
 
   if (action === "none") return;
@@ -1007,9 +1236,15 @@ async function placeElementAt(x, y) {
   $("canvasContainer").style.cursor = "default";
 
   try {
+    const body = { x, y, type: "button", label: "New Element" };
+    const HP = window.HADomoticsPlan;
+    if (HP && HP.isOutside && floorDrawingRect) {
+      const box = HP.visualBox ? HP.visualBox({ width: 60, height: 30 }, x, y) : { x, y, w: 60, h: 30 };
+      body.outside = HP.isOutside(box, floorDrawingRect);
+    }
     const el = await apiFetch(`/api/floors/${currentFloor.id}/elements`, {
       method: "POST",
-      body: JSON.stringify({ x, y, type: "button", label: "New Element" }),
+      body: JSON.stringify(body),
     });
     currentFloor.elements = currentFloor.elements || [];
     currentFloor.elements.push(el);
@@ -1184,12 +1419,14 @@ function moduleEnabled(key) {
   return !window.HDModules || window.HDModules.isEnabled(key);
 }
 
+
 document.addEventListener("DOMContentLoaded", async () => {
   if (window.HDModules && window.HDModules.ready) await window.HDModules.ready;
   // Dispositivos desactivado: ni planos, ni sondeo de estados, ni gestos.
   const devicesOn = moduleEnabled("dispositivos");
   if (devicesOn) {
     if (window.HADomoticsPlan) await window.HADomoticsPlan.load();
+    if (window.HADomoticsAppliances) await window.HADomoticsAppliances.load();
     await loadFloors();
     setViewMode(true);
 
@@ -1324,6 +1561,31 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("btnToggleMode").addEventListener("click", () => setViewMode(!viewMode));
 
   $("elementForm").addEventListener("submit", saveElementProps);
+  $("propType").addEventListener("change", () => {
+    const type = $("propType").value;
+    // Un electrodoméstico nuevo se ve como un icono redondo: tamaño cuadrado.
+    if (HA_APPL() && HA_APPL().isAppliance(type)) {
+      if ((parseInt($("propWidth").value) || 60) === 60 && (parseInt($("propHeight").value) || 30) === 30) {
+        $("propWidth").value = 48;
+        $("propHeight").value = 48;
+      }
+    }
+    applianceFormFor(currentElement);
+  });
+  if ($("btnDetectAppliance")) $("btnDetectAppliance").addEventListener("click", detectApplianceEntities);
+  if (HA_APPL()) {
+    HA_APPL().configure({
+      call: callAddonOrHass,
+      toast: (msg, type) => toast(msg, type),
+      fetchJson: (path) => apiFetch(path),
+      hass: embeddedHass,
+    });
+  }
+  if ($("propSvgIcon") && window.HADomoticsIcons) {
+    const I = window.HADomoticsIcons;
+    $("propSvgIcon").innerHTML = '<option value="auto">Automático (según tipo y nombre)</option>' +
+      I.keys.map((k) => `<option value="${k}">${escapeHtml(I.LABELS[k])}</option>`).join("");
+  }
 
   $("btnCloseProps").addEventListener("click", () => {
     currentElement = null;
@@ -1491,8 +1753,8 @@ function fitFloorPlan() {
 
   if (!wrapper || !container || !img || !img.naturalWidth) return;
 
-  // Área útil real del contenedor (sin su padding; en modo vista el padding
-  // inferior deja sitio al dock flotante de plantas).
+  // Área útil real del contenedor (sin su padding). El dock de plantas y
+  // editar flota por encima; la franja inferior es el jardín, no un margen vacío.
   const cs = window.getComputedStyle(wrapper);
   const padL = parseFloat(cs.paddingLeft) || 0;
   const padR = parseFloat(cs.paddingRight) || 0;
@@ -1501,8 +1763,10 @@ function fitFloorPlan() {
   // Con el plano recortado al dibujo, un margen lateral deja ver las
   // etiquetas de los elementos pegados a las paredes exteriores.
   const cropMargin = currentPlanCrop() ? CROP_LABEL_MARGIN : 0;
-  const availableWidth = wrapper.clientWidth - padL - padR - 2 * cropMargin;
-  const availableHeight = wrapper.clientHeight - padT - padB;
+  const contentW = wrapper.clientWidth - padL - padR;
+  const contentH = wrapper.clientHeight - padT - padB;
+  const availableWidth = contentW - 2 * cropMargin;
+  const availableHeight = contentH;
 
   if (availableWidth <= 0 || availableHeight <= 0) return;
 
@@ -1524,6 +1788,9 @@ function fitFloorPlan() {
   // deja además un margen alrededor para poder soltar elementos en el fondo.
   const HP = window.HADomoticsPlan;
   const extras = outsideElementBoxes();
+  const reserve = HP && HP.gardenReservePx ? HP.gardenReservePx(contentH) : 0;
+  const gardenForFit = HP && HP.gardenExtra ? HP.gardenExtra(drawing, contentW, contentH, reserve) : null;
+  if (gardenForFit) extras.push(gardenForFit);
   if (!viewMode) {
     const m = EDIT_OUTSIDE_MARGIN;
     extras.push({ x: drawing.x - drawing.w * m, y: drawing.y - drawing.h * m, w: drawing.w * (1 + 2 * m), h: drawing.h * (1 + 2 * m) });
@@ -1555,6 +1822,10 @@ function fitFloorPlan() {
   };
   floorDrawingRect = drawing;
   if (viewMode) keepOutsideElementsVisible();
+  const garden = HP && HP.gardenBoxFromFit
+    ? HP.gardenBoxFromFit(drawing, scale, offsetX, contentW, reserve)
+    : gardenForFit;
+  renderGardenZone(garden);
 }
 
 /** Cajas de los elementos colocados fuera del dibujo (en px de la imagen). */

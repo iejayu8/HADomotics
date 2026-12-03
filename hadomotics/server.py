@@ -162,7 +162,7 @@ ALLOWED_HA_SERVICES: dict[str, frozenset[str]] = {
     "script": frozenset({"turn_off", "turn_on"}),
     "siren": frozenset({"turn_off", "turn_on"}),
     "switch": frozenset({"turn_off", "turn_on"}),
-    "vacuum": frozenset({"pause", "return_to_base", "start", "start_pause", "stop"}),
+    "vacuum": frozenset({"locate", "pause", "return_to_base", "set_fan_speed", "start", "start_pause", "stop"}),
     "valve": frozenset({"close_valve", "open_valve", "set_valve_position"}),
 }
 
@@ -464,8 +464,8 @@ def _apply_cors(resp):
 
 # Floor-plan reads the Lovelace card needs. Writes, backups, and every
 # Home Assistant proxy route stay administrator-only.
-# Energy GETs are ingress reads (any signed-in user). POST /api/energy/control
-# and /api/ha/stream stay administrator-only.
+# Energy GETs (map, state, flow, options, tariffs) are ingress reads.
+# POST /api/energy/control and PUT /api/energy/options stay administrator-only, as does /api/ha/stream.
 _READ_ONLY_EXACT = {
     "/",
     "/index.html",
@@ -474,11 +474,14 @@ _READ_ONLY_EXACT = {
     "/api/energy/map",
     "/api/energy/state",
     "/api/energy/flow",
+    "/api/energy/options",
+    "/api/energy/tariffs",
     "/seguridad",
     "/api/security/map",
     "/api/security/state",
     "/api/plan/overlays",
     "/api/modules",
+    "/api/appliances/types",
 }
 
 
@@ -723,6 +726,9 @@ def load_config() -> dict:
 
 
 def save_config(config: dict) -> None:
+    # 3.7.0 guardaba aquí las posiciones de los electrodomésticos predefinidos;
+    # desde 3.8.0 son elementos normales y esa clave ya no se usa.
+    config.pop("appliance_positions", None)
     with open(CONFIG_FILE, "w") as f:
         json.dump(config, f, indent=2)
 
@@ -913,6 +919,12 @@ def list_elements(floor_id: str):
     return jsonify(floor.get("elements", []))
 
 
+def sanitize_icon_shape(value):
+    """round (por defecto) o square. Cualquier otro valor se ignora."""
+    s = str(value or "").strip().lower()
+    return s if s in ("round", "square") else "round"
+
+
 @app.route("/api/floors/<floor_id>/elements", methods=["POST"])
 def create_element(floor_id: str):
     config = load_config()
@@ -936,6 +948,15 @@ def create_element(floor_id: str):
         "tap_action": data.get("tap_action", "toggle"),
         "state_position": data.get("state_position", "bottom"),
     }
+    for key in ("rotation", "position", "service", "service_data", "svg_icon", "outside"):
+        if key in data:
+            element[key] = data[key]
+    if "icon_shape" in data:
+        element["icon_shape"] = sanitize_icon_shape(data.get("icon_shape"))
+    if element["type"] in _appliances.kinds():
+        element["appliance_entities"] = _appliances.sanitize_entities(
+            element["type"], data.get("appliance_entities") or {}
+        )
     floor.setdefault("elements", []).append(element)
     save_config(config)
     return jsonify(element), 201
@@ -957,11 +978,19 @@ def update_element(floor_id: str, element_id: str):
     updatable = [
         "type", "label", "entity_id", "icon", "x", "y", "width", "height",
         "color_on", "color_off", "tap_action", "rotation", "state_position",
-        "position", "service", "service_data",
+        "position", "service", "service_data", "svg_icon", "icon_shape",
     ]
     for key in updatable:
         if key in data:
-            elem[key] = data[key]
+            elem[key] = sanitize_icon_shape(data[key]) if key == "icon_shape" else data[key]
+    # Electrodomésticos: {rol: entity_id} limpio (roles del tipo, dominio correcto).
+    if elem.get("type") in _appliances.kinds():
+        if "appliance_entities" in data or "type" in data:
+            elem["appliance_entities"] = _appliances.sanitize_entities(
+                elem["type"], data.get("appliance_entities", elem.get("appliance_entities")) or {}
+            )
+    else:
+        elem.pop("appliance_entities", None)
     # Colocado a propósito fuera del dibujo (en el fondo): no se recoloca dentro.
     if "outside" in data:
         elem["outside"] = bool(data["outside"])
@@ -1115,11 +1144,42 @@ def ha_state(entity_id: str):
         return jsonify({"error": "Could not retrieve entity state"}), 503
 
 
+import appliances as _appliances  # noqa: E402
+
+_APPLIANCE_PROTECTED = _appliances.protected_entities()
+
+
+def appliance_entity_services(config: dict | None = None) -> dict:
+    """number.set_value / select.select_option permitidos: solo las entidades de los
+    electrodomésticos colocados en el plano (appliance_entities de sus elementos).
+    Las entidades de Energía y Seguridad (límite del cargador, sirena…) nunca."""
+    try:
+        return _appliances.entity_scoped_services(
+            config if config is not None else load_config(), protected=_APPLIANCE_PROTECTED
+        )
+    except Exception as exc:  # pragma: no cover - tipos ilegibles
+        log.warning("Could not read appliance types: %s", type(exc).__name__)
+        return {}
+
+
+def _entity_service_allowed(domain: str, service: str, data) -> bool:
+    if (domain, service) not in _appliances.ENTITY_SCOPED:
+        return False
+    allowed = appliance_entity_services().get((domain, service))
+    if not allowed or not isinstance(data, dict):
+        return False
+    target = data.get("entity_id")
+    targets = target if isinstance(target, list) else [target]
+    return bool(targets) and all(isinstance(t, str) and t in allowed for t in targets)
+
+
 @app.route("/api/ha/services/<domain>/<service>", methods=["POST"])
 def ha_call_service(domain: str, service: str):
     domain = (domain or "").lower()
     service = (service or "").lower()
-    if not _service_allowed(domain, service):
+    if not _service_allowed(domain, service) and not _entity_service_allowed(
+        domain, service, request.get_json(silent=True)
+    ):
         log.warning("Blocked HA service %s.%s from %s", domain, service, _peer_ip())
         return jsonify({"error": "Service is not allowed"}), 403
     token = _token_for_request()
@@ -1298,12 +1358,60 @@ def _energy_invoke(domain: str, service: str, payload: dict):
     return 200, {"ok": True}
 
 
+
+def _query_ha_statistics(statistic_ids, start, end, period="hour"):
+    """Read-only Home Assistant long-term statistics (one-shot websocket)."""
+    token = get_ha_token()
+    if create_connection is None or not token:
+        raise RuntimeError("No hay conexión de solo lectura con Home Assistant")
+    start_iso = start.isoformat() if hasattr(start, "isoformat") else str(start)
+    end_iso = end.isoformat() if hasattr(end, "isoformat") else str(end)
+    ws = None
+    try:
+        ws = create_connection(HA_WS_URL, timeout=30)
+        hello = json.loads(ws.recv())
+        if hello.get("type") != "auth_required":
+            raise RuntimeError("Respuesta inesperada del WebSocket de Home Assistant")
+        ws.send(json.dumps({"type": "auth", "access_token": token}))
+        auth = json.loads(ws.recv())
+        if auth.get("type") != "auth_ok":
+            raise RuntimeError("Home Assistant no aceptó la lectura de estadísticas")
+        ws.settimeout(60)
+        ws.send(json.dumps({
+            "id": 1,
+            "type": "recorder/statistics_during_period",
+            "start_time": start_iso,
+            "end_time": end_iso,
+            "statistic_ids": list(statistic_ids or []),
+            "period": period,
+            "types": ["change"],
+        }))
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            msg = json.loads(ws.recv())
+            if msg.get("type") == "result" and msg.get("id") == 1:
+                if not msg.get("success"):
+                    err = (msg.get("error") or {}).get("message") or "error"
+                    raise RuntimeError(f"Estadísticas: {err}")
+                result = msg.get("result") or {}
+                return result if isinstance(result, dict) else {}
+        raise RuntimeError("Tiempo de espera agotado al leer las estadísticas")
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+
 app.register_blueprint(_energy_blueprint(
     static_dir=Path(app.static_folder),
     get_state=_energy_get_state,
     get_all_states=_energy_all_states,
     is_ws_connected=lambda: _ha_ws_connected,
     invoke_service=_energy_invoke,
+    is_admin=lambda: _request_is_admin(),
+    query_statistics=_query_ha_statistics,
 ))
 
 
@@ -1363,6 +1471,68 @@ app.register_blueprint(_security_blueprint(
     save_positions=_save_security_positions,
     is_admin=_request_is_admin,
 ))
+
+
+app.register_blueprint(_appliances.create_blueprint())
+
+
+_REGISTRY_CACHE: dict = {"at": 0.0, "data": None}
+_REGISTRY_TTL = 60.0
+
+
+def _fetch_ha_registries() -> tuple[list, list] | None:
+    """Registros de entidades y dispositivos de HA (solo lectura, WebSocket)."""
+    now = time.monotonic()
+    if _REGISTRY_CACHE["data"] is not None and now - _REGISTRY_CACHE["at"] < _REGISTRY_TTL:
+        return _REGISTRY_CACHE["data"]
+    token = _token_for_request()
+    if create_connection is None or not token:
+        return None
+    ws = None
+    try:
+        ws = create_connection(HA_WS_URL, timeout=5)
+        if json.loads(ws.recv()).get("type") != "auth_required":
+            return None
+        ws.send(json.dumps({"type": "auth", "access_token": token}))
+        if json.loads(ws.recv()).get("type") != "auth_ok":
+            log.warning("HA registry lookup was not accepted")
+            return None
+        ws.send(json.dumps({"id": 1, "type": "config/entity_registry/list"}))
+        ws.send(json.dumps({"id": 2, "type": "config/device_registry/list"}))
+        got: dict = {}
+        deadline = time.monotonic() + 8
+        while len(got) < 2 and time.monotonic() < deadline:
+            msg = json.loads(ws.recv())
+            if msg.get("type") == "result" and msg.get("id") in (1, 2):
+                if not msg.get("success"):
+                    return None
+                got[msg["id"]] = msg.get("result") or []
+        if len(got) < 2:
+            return None
+        _REGISTRY_CACHE.update(at=now, data=(got[1], got[2]))
+        return got[1], got[2]
+    except Exception as exc:
+        log.warning("HA registry lookup failed: %s", type(exc).__name__)
+        return None
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+
+@app.route("/api/ha/device_entities", methods=["GET"])
+def ha_device_entities():
+    """Entidades del mismo aparato que ?entity_id= (para rellenar los roles de un
+    electrodoméstico). Solo lectura y solo administradores (puerta del add-on)."""
+    entity_id = str(request.args.get("entity_id") or "").strip()
+    if not _appliances.ENTITY_RE.match(entity_id):
+        return jsonify({"error": "entity_id required"}), 400
+    regs = _fetch_ha_registries()
+    if regs is None:
+        return jsonify({"error": "Could not read Home Assistant registries"}), 503
+    return jsonify({"entity_id": entity_id, "entities": _appliances.device_candidates(entity_id, *regs)})
 
 
 if __name__ == "__main__":

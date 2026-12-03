@@ -463,3 +463,47 @@ test("Dispositivos floors: stale responses are dropped and the last click always
   const secJs = fs.readFileSync(path.join(STATIC, "seguridad", "js", "security.js"), "utf8");
   assert.doesNotMatch(secJs, /api\/images\/\$\{floor\.image\}\?t=/);
 });
+
+
+test("gardenExtra reserves a full-width band under the drawing without moving existing boxes", () => {
+  const { plan } = load();
+  const drawing = { x: 80, y: 40, w: 1000, h: 500 };
+  const existing = { x: -120, y: 100, w: 60, h: 48 };
+  const reserve = plan.gardenReservePx(800);
+  assert.ok(reserve >= 56 && reserve <= 96);
+  const garden = plan.gardenExtra(drawing, 1200, 800, reserve);
+  assert.ok(garden);
+  assert.equal(garden.y, drawing.y + drawing.h);
+  const s = Math.min(1200 / drawing.w, (800 - reserve) / drawing.h);
+  assert.ok(Math.abs(garden.w - 1200 / s) < 1e-6);
+  assert.ok(garden.w >= drawing.w - 1e-6, "garden is at least as wide as the drawing");
+  assert.ok(Math.abs((garden.x + garden.w / 2) - (drawing.x + drawing.w / 2)) < 1e-6);
+  assert.ok(Math.abs(garden.h - reserve / s) < 1e-6);
+  // When height limits the scale, the band extends past the drawing sides.
+  const wide = plan.gardenExtra(drawing, 1200, 500, 80);
+  assert.ok(wide.w > drawing.w);
+  assert.equal(wide.y, drawing.y + drawing.h);
+  // Existing element stays put; it is only unioned with the garden.
+  const before = { ...existing };
+  const fit = plan.computeFit({
+    aw: 1200, ah: 800, drawing,
+    extras: [existing, garden],
+    minRatio: 0.85,
+  });
+  assert.deepEqual(existing, before);
+  assert.ok(fit.scale >= 0.85 * Math.min(1200 / 1000, 800 / 500) - 1e-9);
+  const gardenBottom = (fit.oy + (garden.y + garden.h) * fit.scale);
+  assert.ok(gardenBottom <= 800 + 0.5, "garden stays inside the viewport");
+  const drawingBottom = fit.oy + (drawing.y + drawing.h) * fit.scale;
+  assert.ok(drawingBottom <= gardenBottom + 0.5, "garden sits under the drawing");
+});
+
+test("gardenBoxFromFit spans the visible width under the drawing", () => {
+  const { plan } = load();
+  const drawing = { x: 0, y: 0, w: 1000, h: 500 };
+  const box = plan.gardenBoxFromFit(drawing, 0.8, 40, 1200, 80);
+  assert.equal(box.y, 500);
+  assert.equal(box.h, 100);
+  assert.equal(box.x, -50);
+  assert.equal(box.w, 1500);
+});

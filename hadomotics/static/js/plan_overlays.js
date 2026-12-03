@@ -298,6 +298,44 @@
     return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
   }
 
+
+  /** Alto en px de pantalla de la franja-jardín bajo el dibujo. */
+  function gardenReservePx(ah) {
+    const h = Number(ah) || 0;
+    if (h <= 0) return 0;
+    return Math.max(56, Math.min(96, Math.round(h * 0.18)));
+  }
+
+  /** Caja del jardín en coordenadas de la imagen, a lo ancho del área visible.
+   *  Se pasa a computeFit como extra para reservar la franja sin mover elementos. */
+  function gardenExtra(drawing, contentW, ah, reservePx) {
+    if (!drawing) return null;
+    const reserve = reservePx == null ? gardenReservePx(ah) : Math.max(0, Number(reservePx) || 0);
+    if (!reserve || !contentW || !ah || ah <= reserve) return null;
+    const s = Math.min(contentW / drawing.w, (ah - reserve) / drawing.h);
+    if (!s || s <= 0) return null;
+    const w = contentW / s;
+    return {
+      x: drawing.x + drawing.w / 2 - w / 2,
+      y: drawing.y + drawing.h,
+      w,
+      h: reserve / s,
+    };
+  }
+
+  /** Caja del jardín a partir del ajuste ya calculado (scale, ox en el área de contenido). */
+  function gardenBoxFromFit(drawing, scale, ox, contentW, reservePx) {
+    if (!drawing || !scale || scale <= 0 || !contentW) return null;
+    const reserve = Math.max(0, Number(reservePx) || 0);
+    if (!reserve) return null;
+    return {
+      x: -ox / scale,
+      y: drawing.y + drawing.h,
+      w: contentW / scale,
+      h: reserve / scale,
+    };
+  }
+
   /** Ajuste del plano al área disponible (aw × ah, px de pantalla).
    *  - drawing: dibujo (recorte) en px de la imagen.
    *  - extras: cajas de elementos colocados fuera del dibujo; se intenta que
@@ -357,6 +395,9 @@
     isOutside,
     clampBox,
     computeFit,
+    gardenReservePx,
+    gardenExtra,
+    gardenBoxFromFit,
     evseCharging,
     render,
     update,

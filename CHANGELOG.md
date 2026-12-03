@@ -1,6 +1,91 @@
 # Changelog
 
+## 3.9.1
+
+### Changed
+- **Arranque del add-on.** En 3.9.0 el Dockerfile no copiaba `tariffs.py` a la imagen, así que al actualizar el servidor moría al importar Energía (`ModuleNotFoundError: No module named 'tariffs'`). Esta versión lo incluye, añade `tzdata` para la zona Europe/Madrid en Alpine y un test de regresión que comprueba que la imagen lleva todos los módulos locales, tanto al actualizar desde 3.8.0 (options.json sin las claves nuevas) como en una instalación limpia.
+
+## 3.9.0
+
+### Changed
+- **Iconos unificados en el plano.** Todos los elementos (no solo los electrodomésticos) usan la misma placa: aro, fondo oscuro y un SVG grande, con estados encendido / apagado / no disponible / alarma. El campo nuevo **Forma del icono** permite elegir **Redondo** o **Cuadrado** (esquinas redondeadas). Si no se indica, se queda en redondo (compatible hacia atrás).
+  - Pictogramas nuevos, en el mismo trazo: persiana doble, válvula de 1 vía, válvula de 2 vías, bomba de aire / split (frío, calor o ventilación) y suelo radiante. La aerotermia se reserva para cuando el nombre lo dice; un clima genérico ya no se pinta como aerotermia.
+  - La detección automática (`autoKey`) reconoce el dominio `valve` y las palabras válvula/valve (2 vías si el nombre lo dice o si hay dos válvulas hermanas en el mismo dispositivo); en `climate`, suelo radiante (por nombre o por «suelo» y solo calor), bomba de aire / split (por nombre o por modos frío/ventilación) y aerotermia solo si el nombre lo indica. El cargador sigue detectándose por evse/charger/wallbox.
+  - Los iconos ya existentes (luces, depuradora, persiana, garaje interior, puerta exterior, cargador, termómetro, etc.) se han afinado. En el plano no se usan iconos MDI ni de Home Assistant. El campo MDI se mantiene para la tarjeta Lovelace (fuera de este add-on).
+- **Jardín en Dispositivos.** La franja inferior del plano (antes ocupada en exclusivo por los botones de planta y de editar) es una zona usable, de lado a lado, para colocar elementos fuera del dibujo (el jardín de la casa). Los botones de planta y de editar quedan en overlay, flotando. Las posiciones ya guardadas no se mueven (compatible hacia atrás). El ajuste dinámico y el móvil reservan esa franja bajo el dibujo.
+- **Flujo de Energía redibujado** para que quepa en la ventana (escritorio, tableta y móvil, vertical y horizontal) como el plano de Dispositivos, sin un scroll extra.
+  - **Producción:** un solo bloque sustituye las cuatro cajas de PV1, PV2, PV3 y Solar. Hay un dibujo de placa por string, con su potencia instantánea (sin voltios ni amperios), más el total instantáneo y el acumulado del día.
+  - **Inversor:** el equipo dibujado con su potencia. Fuera modo, V, Hz, temperaturas, programa y autarquía.
+  - **Batería:** una pila cuyo relleno sigue el SoC instantáneo; la potencia que entra o sale se ve con una flecha. Fuera los textos de SoC, estado y carga/descarga de hoy. La energía restante (kWh) va dentro del dibujo. Si descarga, se estima el tiempo hasta el SoC mínimo del inversor (`number.inverter_battery_low_soc`). Si carga, se estima el tiempo hasta el objetivo de SoC: un límite máximo de carga si el inversor lo expone, o **100 %** si no existe (en esta instalación no hay entidad de SoC máximo; `number.inverter_battery_charging_efficiency` es 99 % y es eficiencia energética, no un tope de SoC). La estimación usa la potencia de carga o descarga instantánea. Existe también `number.inverter_battery_shutdown_soc` (corte más bajo); no se usa para la estimación. La capacidad por defecto es **8,2 kWh (8200 Wh)**, configurable en ⚙ Ajustes de Energía y en las opciones del add-on (`battery_capacity_wh`; `0` = sensor de HA). El valor configurado tiene prioridad sobre `sensor.battery_capacity_wh` / `sensor.inverter_battery_capacity`.
+  - **Red:** una torre con la potencia; el sentido del flujo indica importación o exportación, sin texto de estado. Si la red no está presente, la imagen sale tachada. El acumulado del día muestra importado y exportado.
+  - **Casa:** logotipo de casa, potencia y acumulado del día.
+  - Los dibujos de placas, inversor, batería, red, casa y coche quedan centrados en su recuadro, y las líneas de flujo unen los bordes de los nodos en escritorio, tableta y móvil (vertical y horizontal). En móvil vertical, la red y la casa se apilan bajo la batería y el inversor y siguen unidas a él.
+  - **Coche:** solo aparece cuando el **cargador** reporta un vehículo, según `sensor.evse_charging_operational_state` (Preparing, Charging, SuspendedEV, SuspendedEVSE, Finishing o Faulted). El estado `Available` oculta el coche. No se usa `binary_sensor.evse_connection`, que solo indica que el EVSE está en línea. La carga se ve como flujo entrante, con la potencia instantánea y el acumulado del día.
+- **Factura por tramos en Energía.** Nueva pestaña **Factura**: desglose de kWh y € en valle, llano y punta, término de potencia, compensación de excedentes (sin tope), impuestos (IVA + IEE, factor 1,2718) y estimación total del mes, más una proyección a fin de mes al ritmo del mes en curso. El selector permite ver meses pasados. Los datos salen de las estadísticas horarias de Home Assistant (WebSocket de solo lectura, con caché). Junio de 2026 se marca como no fiable (reinicio del contador). Un indicador de cinco niveles (muy mal uso, mejorable, aceptable, bueno, óptimo — a partir de 75) muestra el aprovechamiento solar para la factura, con caritas en el mismo trazo de los iconos nuevos y el desglose (autarquía, cuota de valle, autoconsumo FV, turno perdido). Los precios, la potencia diaria, la compensación, el factor de impuestos y los festivos nacionales se configuran en ⚙ Ajustes de Energía (solo administradores); si no se fijan, se usan los sensores de HA cuando existen, o los de la factura (el factor 1 de HA no se toma: el total se muestra con impuestos). No hay alquiler del contador.
+
+## 3.8.0
+
+### Changed
+- **Los electrodomésticos ya no vienen de serie en el add-on.** Nevera, lavavajillas y robot aspirador/friegasuelos pasan a ser tipos de elemento que se añaden como cualquier otro:
+  1. modo edición → **+** → clic en el plano;
+  2. en el panel, **Type** = Nevera, Lavavajillas o Robot aspirador / friegasuelos;
+  3. en **Entity ID**, la entidad principal (por ejemplo `vacuum.qrevo_edge_2_pro`);
+  4. **Detectar entidades** rellena el resto de entidades del mismo dispositivo de Home Assistant (y de su base, en el robot); cada una se puede cambiar a mano;
+  5. **Guardar**.
+  - Se pueden mover, redimensionar, duplicar y borrar como los demás elementos.
+  - Se conservan el icono redondo, la etiqueta en vivo, el aro de «en marcha» / alarma y los paneles de control de 3.7.0.
+  - En el código ya no hay ningún `entity_id` fijo: `hadomotics/appliance_types.json` (antes `appliances_map.json`) describe solo los roles de cada tipo (dominio, `translation_key`, `device_class` o sufijo) para la detección.
+- **Proxy de servicios:** `number.set_value` y `select.select_option` se permiten solo para las entidades asignadas a un electrodoméstico colocado en el plano, y solo en los roles que son controles. Al borrar el elemento se vuelven a bloquear. Las entidades de Energía y Seguridad nunca entran, aunque se asignen a mano: el límite del cargador (`number.evse_charging_power_limit`) y el tono de la sirena siguen dando 403.
+- **Nuevo estilo de iconos en el plano**, propios (SVG en línea, sin dependencias externas), con un único estilo: rejilla de 24, trazo 1,8 redondeado y estados apagado / encendido / no disponible.
+  - Más claros según el uso: persiana (las lamas siguen la posición), puerta de garaje interior, puerta exterior / cancela, puerta, ventana, luz (con rayos al encenderse), modo día, modo noche, escena, aerotermia / clima, temperatura, humedad, energía, depuradora de piscina, interruptor, enchufe, sensor, movimiento, cámara, alarma, sirena, cargador del coche, ventilador, cerradura, altavoz, indicador y genérico. Los electrodomésticos usan el mismo trazo.
+  - Se eligen solos según el tipo, el dominio, la clase de dispositivo y el nombre. El nuevo campo **Icono en el plano** del panel permite fijar otro. El campo MDI de siempre se mantiene para la tarjeta Lovelace.
+  - Sobre colores claros (como el amarillo de «encendido») el icono pasa a oscuro para que se lea. En elementos girados, el icono se mantiene derecho.
+
+### Migración desde 3.7.0
+- No se crea nada automáticamente. La clave `appliance_positions` de 3.7.0 se ignora, se borra al siguiente guardado de la configuración y ya no va en las copias de seguridad. Tras actualizar, los tres aparatos dejan de verse hasta que los añadas con el flujo de arriba (unos segundos cada uno con **Detectar entidades**).
+- `GET /api/appliances/map` y `PUT /api/appliances/positions` desaparecen. Hay dos endpoints nuevos:
+  - `GET /api/appliances/types`: lectura, también desde ingress.
+  - `GET /api/ha/device_entities?entity_id=…`: solo administradores; lee el registro de entidades y dispositivos de Home Assistant para la detección fuera de Home Assistant. Dentro de Home Assistant se usa `hass.entities`/`hass.devices`.
+
+### Fixed
+- El panel de un electrodoméstico podía mostrar «No disponible» si los estados llegaban antes que la planta.
+
+## 3.7.0
+
+### Added
+- **Electrodomésticos en el plano de Dispositivos:** nevera, lavavajillas y la aspiradora-fregadora Roborock, cada uno con su icono en su sitio de la planta baja y una etiqueta con lo más importante:
+  - nevera: temperatura del frigorífico y del congelador;
+  - lavavajillas: estado y tiempo restante;
+  - Roborock: batería y estado.
+  - El icono se rellena mientras el aparato funciona. Se marca en rojo si hay una alarma: puerta de la nevera o del congelador abierta, lavavajillas que requiere acción o error, o error de la aspiradora o de la base.
+- **Al pulsar el icono se abren las acciones principales del aparato:**
+  - **Roborock:**
+    - botones Iniciar, Pausar, Volver a la base y Localizar; cada uno se activa solo cuando tiene sentido;
+    - estado, detalle, batería, habitación actual, progreso, error y estado de la base;
+    - modo de limpieza (aspirar / aspirar y fregar / fregar) y potencia de aspiración.
+  - **Lavavajillas:**
+    - estado, programa en curso, progreso, tiempo restante (con la hora de fin), puerta e inicio remoto;
+    - encendido, programa y las opciones media carga, extra seco e higiene;
+    - **Iniciar** arranca el programa elegido (`select.cocina_lavavajillas_programa_activo`) y necesita el inicio remoto activado en el aparato. **Detener** pulsa `button.cocina_lavavajillas_detener_programa`. Los dos piden confirmación.
+    - Home Assistant no expone «pausar» para este lavavajillas, así que no hay botón de pausa.
+  - **Nevera:**
+    - temperatura del frigorífico y del congelador, con su consigna (− / + dentro del mínimo y máximo de la entidad);
+    - Power cool (super frío), Power freeze (super congelación) y cubitos de hielo;
+    - puertas y potencia.
+- **Cómo se llama a Home Assistant:** las acciones usan servicios reales, igual que los demás controles: dentro de Home Assistant con `hass.callService` como el usuario; fuera, con el proxy de servicios del add-on.
+  - El proxy permite ahora `vacuum.locate` y `vacuum.set_fan_speed`.
+  - `number.set_value` y `select.select_option` se permiten solo para las entidades de los aparatos de `appliances_map.json`. El resto de `number`/`select`, como el límite de potencia del cargador, sigue bloqueado.
+  - Ninguna acción se lanza sola: solo al pulsar.
+- **Posición de los aparatos:**
+  - Nevera y lavavajillas están en la cocina (área «Cocina» de Home Assistant); el punto exacto dentro de la cocina es aproximado.
+  - La Roborock y su base no tienen área en Home Assistant. La base se coloca en el recibidor, junto a la entrada, porque el robot informa «Recibidor» como habitación actual mientras carga.
+  - En el modo edición de Dispositivos cada aparato se puede arrastrar. La posición se guarda al soltar, en `appliance_positions` de la configuración del add-on, mediante `PUT /api/appliances/positions`, que es solo para administradores.
+  - Las copias de seguridad incluyen `appliance_positions`.
+- Entidades y textos en `hadomotics/appliances_map.json`; `GET /api/appliances/map` es de solo lectura (cualquier usuario de ingress).
+
 ## 3.6.0
+
+> Solo en la rama `feat/android-standalone` (PR #24 sin fusionar, nunca publicada). La app Android usa estos módulos.
 
 ### Added
 - **Módulos configurables: ves solo lo que usas.** En la configuración del add-on hay una opción nueva, «Módulos», con tres interruptores: **Dispositivos**, **Energía** y **Seguridad**. Vale cualquier combinación con al menos uno activo.

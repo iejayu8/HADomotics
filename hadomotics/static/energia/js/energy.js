@@ -192,8 +192,11 @@
     if (!main || !tabs) return;
     main.innerHTML = "";
     tabs.innerHTML = "";
-    const icons = { flujo: "⚡", coche: "🚗", solar: "☀️", bateria: "🔋" };
-    const screens = [{ id: "flujo", title: "Flujo", sections: [] }].concat(MAP.screens || []);
+    const icons = { flujo: "⚡", factura: "💶", coche: "🚗", solar: "☀️", bateria: "🔋" };
+    const screens = [
+      { id: "flujo", title: "Flujo", sections: [] },
+      { id: "factura", title: "Factura", sections: [] },
+    ].concat(MAP.screens || []);
     screens.forEach((sc) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -202,9 +205,10 @@
       b.onclick = () => showTab(sc.id);
       tabs.appendChild(b);
       const div = document.createElement("section");
-      div.className = "screen" + (sc.id === "flujo" ? " flow-screen" : "");
+      div.className = "screen" + (sc.id === "flujo" ? " flow-screen" : sc.id === "factura" ? " bill-screen" : "");
       div.id = "screen-" + sc.id;
       if (sc.id === "flujo" && window.FlowView) window.FlowView.mount(div);
+      if (sc.id === "factura" && window.TariffView) window.TariffView.mount(div);
       (sc.sections || []).forEach((se) => {
         const card = document.createElement("div");
         card.className = "card";
@@ -234,7 +238,10 @@
     activeTab = id;
     document.querySelectorAll("#appEnergia .screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + id));
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
+    const root = document.getElementById("appEnergia");
+    if (root) root.classList.toggle("energy-flow-active", id === "flujo");
     if (id === "flujo") refreshFlow();
+    if (id === "factura" && window.TariffView) window.TariffView.load();
   }
 
   function renderDecision() {
@@ -451,10 +458,66 @@
     flowTimer = setInterval(refreshFlow, 2000);
   }
 
+  async function loadCapacitySettings() {
+    const root = (window.HADomotics && window.HADomotics.panelRoot) ? window.HADomotics.panelRoot() : "";
+    const cap = $("battCap");
+    const hint = $("battCapHint");
+    if (!cap) return;
+    try {
+      const r = await fetch(root + "/api/energy/options", { cache: "no-store" });
+      if (!r.ok) return;
+      const o = await r.json();
+      const shown = o.ui_battery_capacity_wh != null ? o.ui_battery_capacity_wh : (
+        o.addon_battery_capacity_wh != null ? o.addon_battery_capacity_wh : o.battery_capacity_wh
+      );
+      cap.value = shown == null ? "" : String(shown);
+      const src = {
+        ui: "Valor guardado en estos ajustes.",
+        addon: "Valor de las opciones del add-on.",
+        sensor: "Tomado del sensor de Home Assistant.",
+        map: "Valor del mapa de Energía.",
+        default: "Valor por defecto (8200 Wh).",
+      }[o.battery_capacity_source] || "";
+      const sensor = o.sensor_battery_capacity_wh != null
+        ? (" Sensor actual: " + Math.round(o.sensor_battery_capacity_wh) + " Wh.")
+        : " No hay sensor de capacidad disponible.";
+      if (hint) {
+        hint.textContent = "En uso: " + Math.round(o.battery_capacity_wh) + " Wh. " + src
+          + sensor
+          + " 0 = automático. Lo guardado aquí tiene prioridad sobre la opción del add-on.";
+      }
+      const ui = o.ui_tariff || {};
+      const resolved = o.tariff || {};
+      const fill = (id, uiKey, resKey) => {
+        const el = $(id);
+        if (!el) return;
+        if (ui[uiKey] != null && ui[uiKey] !== "") el.value = String(ui[uiKey]);
+        else el.value = "";
+        if (!el.placeholder && resolved[resKey] != null) el.placeholder = String(resolved[resKey]);
+      };
+      fill("tariffValle", "tariff_price_valle", "price_valle");
+      fill("tariffLlano", "tariff_price_llano", "price_llano");
+      fill("tariffPunta", "tariff_price_punta", "price_punta");
+      fill("tariffComp", "tariff_compensation", "compensation");
+      fill("tariffPower", "tariff_power_eur_per_day", "power_eur_per_day");
+      fill("tariffTax", "tariff_tax_factor", "tax_factor");
+      const hol = $("tariffHolidays");
+      if (hol) hol.value = ui.tariff_holidays != null ? String(ui.tariff_holidays) : "";
+      const gf = $("tariffGoodFriday");
+      if (gf) gf.checked = ui.tariff_good_friday != null ? !!ui.tariff_good_friday : (resolved.include_good_friday !== false);
+      const th = $("tariffHint");
+      if (th && resolved.tax_factor != null) {
+        th.textContent = "En uso ahora: valle " + resolved.price_valle + " €/kWh, factor " + resolved.tax_factor
+          + ". El total de la pestaña Factura incluye IVA e impuesto eléctrico. Vacío = sensor de HA o el valor de la factura.";
+      }
+    } catch (err) { /* ignore */ }
+  }
+
   function openSettings() {
     $("dryRun").checked = dryRun;
     $("modeInfo").textContent = "Los controles se ejecutan como tu usuario de Home Assistant y se envían de verdad (modo real, por defecto). Marca «Modo prueba» y pulsa Guardar para no enviar servicios. Se recuerda en este navegador (hadomotics.energy.testmode = 1).";
     $("settings").classList.remove("hidden");
+    loadCapacitySettings();
   }
 
   function applyDry() {
@@ -483,11 +546,48 @@
     }
     $("btnSettings").onclick = openSettings;
     $("btnClose").onclick = () => $("settings").classList.add("hidden");
-    $("btnSave").onclick = () => {
+    $("btnSave").onclick = async () => {
       dryRun = $("dryRun").checked;
       localStorage.setItem(LS.dry, dryRun ? "1" : "0");
       applyDry();
-      toast(dryRun ? "Modo prueba activado: los controles no se enviarán" : "Modo real: los controles se enviarán a Home Assistant");
+      const root = (window.HADomotics && window.HADomotics.panelRoot) ? window.HADomotics.panelRoot() : "";
+      const payload = {};
+      const cap = $("battCap");
+      if (cap && cap.value !== "") payload.battery_capacity_wh = Number(cap.value);
+      const numOrAuto = (id) => {
+        const el = $(id);
+        if (!el) return undefined;
+        const v = el.value.trim();
+        return v === "" ? null : Number(v);
+      };
+      payload.tariff_price_valle = numOrAuto("tariffValle");
+      payload.tariff_price_llano = numOrAuto("tariffLlano");
+      payload.tariff_price_punta = numOrAuto("tariffPunta");
+      payload.tariff_compensation = numOrAuto("tariffComp");
+      payload.tariff_power_eur_per_day = numOrAuto("tariffPower");
+      payload.tariff_tax_factor = numOrAuto("tariffTax");
+      const hol = $("tariffHolidays");
+      payload.tariff_holidays = hol && hol.value.trim() ? hol.value.trim() : null;
+      const gf = $("tariffGoodFriday");
+      if (gf) payload.tariff_good_friday = gf.checked;
+      try {
+        const r = await fetch(root + "/api/energy/options", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          toast(body.error || "No se pudo guardar (hace falta ser administrador)");
+          return;
+        }
+        if (window.FlowView) refreshFlow();
+        if (window.TariffView && activeTab === "factura") window.TariffView.load();
+      } catch (err) {
+        toast("No se pudieron guardar los ajustes de Energía");
+        return;
+      }
+      toast(dryRun ? "Modo prueba activado: los controles no se enviarán" : "Ajustes guardados");
       $("settings").classList.add("hidden");
     };
     started = true;

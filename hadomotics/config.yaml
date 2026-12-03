@@ -1,6 +1,6 @@
 name: HADomotics
 description: Interactive home floor plan for Home Assistant - manage buttons, lights, sensors and more with a visual domotics interface.
-version: "3.6.0"
+version: "3.9.1"
 slug: hadomotics
 init: false
 arch:
@@ -35,6 +35,9 @@ options:
     dispositivos: true
     energia: true
     seguridad: true
+  # 0 = usar el sensor de HA (sensor.battery_capacity_wh o inverter_battery_capacity);
+  # si no hay sensor, 8200 Wh (8,2 kWh).
+  battery_capacity_wh: 8200
 schema:
   log_level: list(trace|debug|info|notice|warning|error|fatal)?
   allow_direct_access: bool?
@@ -43,3 +46,4 @@ schema:
     dispositivos: bool?
     energia: bool?
     seguridad: bool?
+  battery_capacity_wh: int(0,200000)?
