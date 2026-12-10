@@ -1176,3 +1176,23 @@ body.view-mode-active .element-overlay.view-mode.appliance-el.alert .el-icon {
 .appl-roles { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .appl-role-row { display: flex; flex-direction: column; gap: 2px; font-size: .78rem; color: var(--text-secondary); }
 .appl-role-row input { font-size: .8rem; }
+
+/* Módulos configurables: un módulo desactivado no aparece en absoluto */
+.app-nav button[hidden] {
+  display: none !important;
+}
+
+body.hd-mod-off-dispositivos #appDispositivos,
+body.hd-mod-off-energia #appEnergia,
+body.hd-mod-off-seguridad #appSeguridad {
+  display: none !important;
+}
+
+/* Un solo módulo activo: sin barra de pestañas, solo esa vista */
+body.hd-single-module {
+  --nav-h: 0px;
+}
+
+body.hd-single-module .app-nav {
+  display: none;
+}
